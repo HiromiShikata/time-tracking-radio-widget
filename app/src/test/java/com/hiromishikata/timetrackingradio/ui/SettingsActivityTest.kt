@@ -130,6 +130,11 @@ class SettingsActivityTest {
         activity.findViewById<Button>(R.id.copy_log_button).performClick()
         assertEquals(expected, context.getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString())
     }
+
+    @Test
+    fun projectsOverrideNoteIsVisible() {
+        assertEquals(View.VISIBLE, launch().findViewById<TextView>(R.id.projects_override_note).visibility)
+    }
 }
 
 @RunWith(RobolectricTestRunner::class)

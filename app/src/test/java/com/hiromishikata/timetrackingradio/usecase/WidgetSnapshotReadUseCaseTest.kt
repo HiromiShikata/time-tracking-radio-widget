@@ -9,6 +9,7 @@ import com.hiromishikata.timetrackingradio.domain.SelectionRequest
 import com.hiromishikata.timetrackingradio.domain.SelectionResponse
 import com.hiromishikata.timetrackingradio.domain.WidgetOutcome
 import com.hiromishikata.timetrackingradio.domain.WidgetSnapshot
+import com.hiromishikata.timetrackingradio.domain.EndpointProjects
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -66,6 +67,22 @@ class WidgetSnapshotReadUseCaseTest {
         val thrown = runCatching { WidgetSnapshotReadUseCase(selections, snapshots) { now }.execute() }.exceptionOrNull()
         assertTrue("thrown=$thrown", thrown is IllegalStateException)
         assertEquals(WidgetSnapshot(Selection(work, earlier), earlier, WidgetOutcome.Settled, null, null), snapshots.read())
+    }
+
+    @Test
+    fun appliesProjectsFromAcceptedResponsesButNotRejectedResponses() {
+        val applied = mutableListOf<EndpointProjects>()
+        val accepted = FakeSelectionRepository(onRead = {
+            SelectionResponse.Accepted(null, EndpointProjects.Provided(listOf("project-b")))
+        })
+        WidgetSnapshotReadUseCase(accepted, FakeWidgetSnapshotRepository(WidgetSnapshot.EMPTY), applyEndpointProjects = { applied += it }) { now }.execute()
+        assertEquals(listOf(EndpointProjects.Provided(listOf("project-b"))), applied)
+
+        val rejected = FakeSelectionRepository(onRead = {
+            SelectionResponse.Rejected("wrong key", ReportedSelection.NotReported)
+        })
+        WidgetSnapshotReadUseCase(rejected, FakeWidgetSnapshotRepository(WidgetSnapshot.EMPTY), applyEndpointProjects = { applied += it }) { now }.execute()
+        assertEquals(listOf(EndpointProjects.Provided(listOf("project-b"))), applied)
     }
 }
 
