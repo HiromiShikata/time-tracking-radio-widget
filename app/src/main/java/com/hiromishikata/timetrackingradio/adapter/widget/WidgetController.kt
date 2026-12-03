@@ -22,6 +22,7 @@ import com.hiromishikata.timetrackingradio.adapter.store.SharedPreferencesKeyVal
 import com.hiromishikata.timetrackingradio.domain.CellKey
 import com.hiromishikata.timetrackingradio.domain.DiagnosticEventType
 import com.hiromishikata.timetrackingradio.domain.DiagnosticRecorder
+import com.hiromishikata.timetrackingradio.domain.EndpointProjects
 import com.hiromishikata.timetrackingradio.domain.NetworkState
 import com.hiromishikata.timetrackingradio.domain.RequestTimer
 import com.hiromishikata.timetrackingradio.domain.RetryKind
@@ -203,9 +204,7 @@ class WidgetController(
                     selections = selections,
                     snapshots = lockedSnapshots,
                     afterSendingStarted = { publishInFlight() },
-                    applyEndpointProjects = { projects ->
-                        ApplyEndpointProjectsUseCase(endpointProjects, recorderFor(loaded)).execute(projects, loaded.endpointUrl)
-                    },
+                    applyEndpointProjects = applyEndpointProjectsFor(loaded),
                 ) { clock() }.executeUnstamped(cell, selections)
             } finally {
                 publishInFlight()
@@ -222,9 +221,7 @@ class WidgetController(
                     WidgetSnapshotReadUseCase(
                         selectionsFor(loaded),
                         lockedSnapshots,
-                        applyEndpointProjects = { projects ->
-                            ApplyEndpointProjectsUseCase(endpointProjects, recorderFor(loaded)).execute(projects, loaded.endpointUrl)
-                        },
+                        applyEndpointProjects = applyEndpointProjectsFor(loaded),
                     ) { clock() }.execute()
                 } finally {
                     publishSettled()
@@ -287,6 +284,9 @@ class WidgetController(
         )
     }
 
+    private fun applyEndpointProjectsFor(loaded: WidgetSettings): (EndpointProjects) -> Unit =
+        { projects -> ApplyEndpointProjectsUseCase(endpointProjects, recorderFor(loaded)).execute(projects, loaded.endpointUrl) }
+
     private fun recordWorkStarted(tappedAt: Instant, run: WorkRun) {
         val delayMillis = Duration.between(tappedAt, clock()).toMillis()
         recorderFor(settings.read()).record(
@@ -315,9 +315,7 @@ class WidgetController(
                 selections = selectionsFor(loaded),
                 snapshots = lockedSnapshots,
                 afterSendingStarted = { sendingStarted(cell, tappedAt) },
-                applyEndpointProjects = { projects ->
-                    ApplyEndpointProjectsUseCase(endpointProjects, recorderFor(loaded)).execute(projects, loaded.endpointUrl)
-                },
+                applyEndpointProjects = applyEndpointProjectsFor(loaded),
             ) { clock() }.execute(request, tappedAt)
         } catch (unavailable: NetworkUnavailableException) {
             awaitingNetwork = true
