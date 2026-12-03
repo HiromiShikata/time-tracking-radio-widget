@@ -47,4 +47,27 @@ class SelectionResponseParserTest {
             assertTrue("body=$body thrown=$thrown", thrown is MalformedResponseException)
         }
     }
+
+    @Test
+    fun parsesProjectsOnlyOnAcceptedResponsesAndInvalidProjectsNeverThrow() {
+        val accepted = parseSelectionResponse(
+            """{"result":"ok","selection":null,"projects":["project-b","project-a"]}""",
+        )
+        assertEquals(
+            SelectionResponse.Accepted(null, EndpointProjects.Provided(listOf("project-b", "project-a"))),
+            accepted,
+        )
+        assertEquals(
+            SelectionResponse.Accepted(null),
+            parseSelectionResponse("""{"result":"ok","selection":null}"""),
+        )
+        assertEquals(
+            SelectionResponse.Accepted(null, EndpointProjects.Invalid("empty")),
+            parseSelectionResponse("""{"result":"ok","selection":null,"projects":[]}"""),
+        )
+        assertEquals(
+            SelectionResponse.Rejected("wrong key", ReportedSelection.NotReported),
+            parseSelectionResponse("""{"result":"ng","message":"wrong key","projects":["project-a"]}"""),
+        )
+    }
 }

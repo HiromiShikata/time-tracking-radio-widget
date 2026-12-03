@@ -21,6 +21,7 @@
     <string name="settings_title">設定</string>
     <string name="endpoint_label">エンドポイント URL</string>
     <string name="projects_label">プロジェクト（1行に1つ）</string>
+    <string name="projects_override_note">エンドポイントが項目の一覧を返す場合は、その一覧を優先して表示します。</string>
     <string name="save">保存</string>
     <string name="settings_helper">ウィジェットの行は、この順で表示されます</string>
     <string name="settings_saved">保存しました。</string>

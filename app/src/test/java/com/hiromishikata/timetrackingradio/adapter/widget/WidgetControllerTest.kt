@@ -238,6 +238,67 @@ class WidgetControllerTest {
     }
 
     @Test
+    fun refreshUsesEndpointProjectsOnlyForTheEndpointUrlThatProvidedThem() {
+        context.getSharedPreferences(SETTINGS_PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+        KeyValueWidgetSettingsRepository(store).write(settings)
+        val renderedSettings = mutableListOf<WidgetSettings?>()
+        val settingsForEndpointB = WidgetSettings("https://example.com/other", listOf("project-c", "project-d"))
+        val transport = FakeHttpTransport(
+            ArrayDeque(
+                listOf(
+                    { HttpResponse(200, null, """{"result":"ok","selection":null,"projects":["project-b","project-a"]}""") },
+                    { HttpResponse(200, null, """{"result":"ok","selection":null}""") },
+                    { HttpResponse(200, null, """{"result":"ng","message":"wrong key"}""") },
+                ),
+            ),
+        )
+        val controller = WidgetController(
+            context,
+            { transport },
+            { transport },
+            publish = { published, _ -> renderedSettings += published },
+        )
+
+        runBlocking { controller.refresh() }
+        KeyValueWidgetSettingsRepository(store).write(settingsForEndpointB)
+        runBlocking { controller.refresh() }
+        runBlocking { controller.refresh() }
+
+        assertEquals(
+            listOf(
+                settings.copy(projects = listOf("project-b", "project-a")),
+                settingsForEndpointB,
+                settingsForEndpointB,
+            ),
+            renderedSettings,
+        )
+    }
+
+    @Test
+    fun inFlightEndpointChangeDoesNotStoreTheListUnderTheNewUrl() {
+        context.getSharedPreferences(SETTINGS_PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+        KeyValueWidgetSettingsRepository(store).write(settings)
+        val settingsForEndpointB = WidgetSettings("https://example.com/other", listOf("project-c", "project-d"))
+        val renderedSettings = mutableListOf<WidgetSettings?>()
+        val transport = object : HttpTransport {
+            override fun send(request: HttpRequest): HttpResponse {
+                KeyValueWidgetSettingsRepository(store).write(settingsForEndpointB)
+                return HttpResponse(200, null, """{"result":"ok","selection":null,"projects":["project-b","project-a"]}""")
+            }
+        }
+        val controller = WidgetController(
+            context,
+            { transport },
+            { transport },
+            publish = { published, _ -> renderedSettings += published },
+        )
+
+        runBlocking { controller.refresh() }
+
+        assertEquals(settingsForEndpointB, renderedSettings.last())
+    }
+
+    @Test
     fun acceptTapRecordsTheTapAsAnUndeliveredEntryWithoutNetwork() {
         KeyValueWidgetSettingsRepository(store).write(settings)
         val transport = ForbiddenTransport()

@@ -6,6 +6,7 @@ import com.hiromishikata.timetrackingradio.domain.NetworkUnavailableException
 import com.hiromishikata.timetrackingradio.domain.SelectionRepository
 import com.hiromishikata.timetrackingradio.domain.SelectionRequest
 import com.hiromishikata.timetrackingradio.domain.SelectionResponse
+import com.hiromishikata.timetrackingradio.domain.EndpointProjects
 import com.hiromishikata.timetrackingradio.domain.UnstampedSelectionRepository
 import com.hiromishikata.timetrackingradio.domain.WidgetOutcome
 import com.hiromishikata.timetrackingradio.domain.WidgetSnapshot
@@ -20,6 +21,7 @@ class WidgetSelectionUpdateUseCase(
     private val selections: SelectionRepository,
     private val snapshots: WidgetSnapshotRepository,
     private val afterSendingStarted: () -> Unit = {},
+    private val applyEndpointProjects: (EndpointProjects) -> Unit = {},
     private val clock: () -> Instant,
 ) {
     fun execute(request: SelectionRequest, tappedAt: Instant): WidgetSnapshot =
@@ -38,6 +40,7 @@ class WidgetSelectionUpdateUseCase(
             val sentAt = clock()
             afterSendingStarted()
             val response = post()
+            if (response is SelectionResponse.Accepted) applyEndpointProjects(response.projects)
             val respondedAt = clock()
             applySelectionResponse(response, sending, respondedAt)
                 .withRoundTrip(response, sentAt, respondedAt)

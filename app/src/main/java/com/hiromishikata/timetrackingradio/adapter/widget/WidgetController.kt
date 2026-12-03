@@ -12,6 +12,7 @@ import com.hiromishikata.timetrackingradio.adapter.http.HttpSelectionRepository
 import com.hiromishikata.timetrackingradio.adapter.http.HttpTransport
 import com.hiromishikata.timetrackingradio.adapter.http.HttpUrlConnectionTransport
 import com.hiromishikata.timetrackingradio.adapter.store.KeyValueDiagnosticLogRepository
+import com.hiromishikata.timetrackingradio.adapter.store.KeyValueEndpointProjectsRepository
 import com.hiromishikata.timetrackingradio.adapter.store.KeyValueQueuedTapRepository
 import com.hiromishikata.timetrackingradio.adapter.store.KeyValueWidgetSettingsRepository
 import com.hiromishikata.timetrackingradio.adapter.store.KeyValueWidgetSnapshotRepository
@@ -21,6 +22,7 @@ import com.hiromishikata.timetrackingradio.adapter.store.SharedPreferencesKeyVal
 import com.hiromishikata.timetrackingradio.domain.CellKey
 import com.hiromishikata.timetrackingradio.domain.DiagnosticEventType
 import com.hiromishikata.timetrackingradio.domain.DiagnosticRecorder
+import com.hiromishikata.timetrackingradio.domain.EndpointProjects
 import com.hiromishikata.timetrackingradio.domain.NetworkState
 import com.hiromishikata.timetrackingradio.domain.RequestTimer
 import com.hiromishikata.timetrackingradio.domain.RetryKind
@@ -32,11 +34,13 @@ import com.hiromishikata.timetrackingradio.domain.UnconfirmedTap
 import com.hiromishikata.timetrackingradio.domain.WidgetOutcome
 import com.hiromishikata.timetrackingradio.domain.WidgetSettings
 import com.hiromishikata.timetrackingradio.domain.WidgetSnapshot
+import com.hiromishikata.timetrackingradio.domain.withEndpointProjects
 import com.hiromishikata.timetrackingradio.domain.endpointKeySecrets
 import com.hiromishikata.timetrackingradio.domain.tapReceivedDetail
 import com.hiromishikata.timetrackingradio.domain.workStartedDetail
 import com.hiromishikata.timetrackingradio.domain.resolveTapRequest
 import com.hiromishikata.timetrackingradio.usecase.DiagnosticUploadUseCase
+import com.hiromishikata.timetrackingradio.usecase.ApplyEndpointProjectsUseCase
 import com.hiromishikata.timetrackingradio.usecase.WidgetSelectionUpdateUseCase
 import com.hiromishikata.timetrackingradio.usecase.WidgetSnapshotReadUseCase
 import kotlinx.coroutines.CancellationException
@@ -86,6 +90,7 @@ class WidgetController(
     private val lockedSnapshots = LockedWidgetSnapshotRepository(snapshots)
     private val queuedTaps = KeyValueQueuedTapRepository(store)
     private val diagnosticLog = KeyValueDiagnosticLogRepository(store)
+    private val endpointProjects = KeyValueEndpointProjectsRepository(store)
 
     fun render() {
         publishSettled()
@@ -199,6 +204,7 @@ class WidgetController(
                     selections = selections,
                     snapshots = lockedSnapshots,
                     afterSendingStarted = { publishInFlight() },
+                    applyEndpointProjects = applyEndpointProjectsFor(loaded),
                 ) { clock() }.executeUnstamped(cell, selections)
             } finally {
                 publishInFlight()
@@ -212,7 +218,11 @@ class WidgetController(
             recorderFor(loaded).record(DiagnosticEventType.WIDGET_UPDATE_REQUESTED, "refresh")
             if (loaded != null) {
                 try {
-                    WidgetSnapshotReadUseCase(selectionsFor(loaded), lockedSnapshots) { clock() }.execute()
+                    WidgetSnapshotReadUseCase(
+                        selectionsFor(loaded),
+                        lockedSnapshots,
+                        applyEndpointProjects = applyEndpointProjectsFor(loaded),
+                    ) { clock() }.execute()
                 } finally {
                     publishSettled()
                 }
@@ -274,6 +284,9 @@ class WidgetController(
         )
     }
 
+    private fun applyEndpointProjectsFor(loaded: WidgetSettings): (EndpointProjects) -> Unit =
+        { projects -> ApplyEndpointProjectsUseCase(endpointProjects, recorderFor(loaded)).execute(projects, loaded.endpointUrl) }
+
     private fun recordWorkStarted(tappedAt: Instant, run: WorkRun) {
         val delayMillis = Duration.between(tappedAt, clock()).toMillis()
         recorderFor(settings.read()).record(
@@ -302,6 +315,7 @@ class WidgetController(
                 selections = selectionsFor(loaded),
                 snapshots = lockedSnapshots,
                 afterSendingStarted = { sendingStarted(cell, tappedAt) },
+                applyEndpointProjects = applyEndpointProjectsFor(loaded),
             ) { clock() }.execute(request, tappedAt)
         } catch (unavailable: NetworkUnavailableException) {
             awaitingNetwork = true
@@ -334,7 +348,7 @@ class WidgetController(
     private fun publishSnapshot(settings: WidgetSettings?, confirmed: WidgetSnapshot) {
         val snapshot = confirmed.copy(dataSaverRestricted = dataSaverRestricted())
         recordStatusIfChanged(settings, snapshot)
-        publish(settings, snapshot)
+        publish(settings?.withEndpointProjects(endpointProjects.read()), snapshot)
     }
 
     private fun recordStatusIfChanged(settings: WidgetSettings?, snapshot: WidgetSnapshot) {
