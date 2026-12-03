@@ -21,6 +21,7 @@
     <string name="settings_title">Settings</string>
     <string name="endpoint_label">Endpoint URL</string>
     <string name="projects_label">Projects (one per line)</string>
+    <string name="projects_override_note">The endpoint\'s project list replaces this list when the endpoint provides one.</string>
     <string name="save">Save</string>
     <string name="settings_helper">Widget rows appear in this order</string>
     <string name="settings_saved">Saved.</string>

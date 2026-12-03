@@ -40,10 +40,19 @@ A successful response:
 {"result": "ok", "selection": {"project": "project-a", "activity": "work", "since": "2026-11-07T08:39:00Z"}}
 ```
 
+An `ok` response may include the optional top-level `projects` key:
+
+```json
+{"result": "ok", "selection": null, "projects": ["project-a", "project-b"]}
+```
+
+The list contains the endpoint's project names in display order. An `ng` response never carries `projects`; the app ignores that key on `ng` responses.
+
 - `selection` is `null` when nothing is selected.
 - A failure is `{"result": "ng", "message": "..."}`. The message is shown under the grid. When the response includes `selection`, the app shows that selection; when it is absent (for example a wrong key), the app keeps the previously shown selection.
 - `activity` is `work` or `meeting`. `since` is ISO-8601 in UTC with a trailing `Z`.
 - `tappedAt` is optional for the endpoint: the app sends it with every POST, except for a tap queued by version 1.0.4, which has none. An endpoint that ignores unknown keys keeps working without changes. It is the time the app accepted the tap, as ISO-8601 in UTC with a trailing `Z` and always three fractional digits (for example `2026-11-09T02:19:03.112Z`). A retried tap carries its original `tappedAt`.
+- When an `ok` response provides a valid `projects` list, it replaces the projects list saved in settings. An absent or invalid `projects` key leaves the stored endpoint list unchanged. Until the endpoint has provided a valid list, the settings list is used.
 - A POST is answered with a redirect. The app follows the redirect with GET to read the result.
 
 ### Diagnostics (optional endpoint contract)
@@ -73,6 +82,8 @@ The device state snapshot is a comma-separated list of fixed fields: `network_pr
 ## Settings
 
 The endpoint URL must start with `https://`. Project names must be non-empty and unique. The settings screen also has the switch `Show status details on the widget`, on by default. It is saved as soon as it is toggled, without Save, and the widget is redrawn at once; when it is off, the status text is hidden. The settings and the event log are stored only in the app's private storage. Backups and device transfers exclude them.
+
+When provided, the endpoint project list overrides the projects field in settings.
 
 ## Updates
 

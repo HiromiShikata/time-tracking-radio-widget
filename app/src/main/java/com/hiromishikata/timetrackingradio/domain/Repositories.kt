@@ -24,6 +24,12 @@ interface WidgetSettingsRepository {
     fun write(settings: WidgetSettings)
 }
 
+interface EndpointProjectsRepository {
+    fun read(): List<String>?
+
+    fun write(names: List<String>)
+}
+
 interface ReleaseRepository {
     fun readRecent(): List<LatestRelease>
 }

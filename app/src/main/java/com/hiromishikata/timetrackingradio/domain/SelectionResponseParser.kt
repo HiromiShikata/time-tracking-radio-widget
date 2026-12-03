@@ -8,7 +8,7 @@ import java.time.format.DateTimeParseException
 fun parseSelectionResponse(body: String): SelectionResponse {
     val root = parseJsonObject(body)
     return when (val result = root.stringField("result")) {
-        "ok" -> SelectionResponse.Accepted(root.selectionField("selection"))
+        "ok" -> SelectionResponse.Accepted(root.selectionField("selection"), parseEndpointProjects(root))
         "ng" -> SelectionResponse.Rejected(
             message = root.stringField("message"),
             reported = if (root.containsKey("selection")) {

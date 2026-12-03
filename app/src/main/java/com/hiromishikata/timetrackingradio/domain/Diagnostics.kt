@@ -29,6 +29,8 @@ enum class DiagnosticEventType(val code: String) {
     WORK_STARTED("work_started"),
     WIDGET_STATUS("widget_status"),
     DEVICE_STATE_CHANGED("device_state_changed"),
+    ENDPOINT_PROJECTS_CHANGED("endpoint_projects_changed"),
+    ENDPOINT_PROJECTS_INVALID("endpoint_projects_invalid"),
 }
 
 enum class RetryKind(val code: String) {
