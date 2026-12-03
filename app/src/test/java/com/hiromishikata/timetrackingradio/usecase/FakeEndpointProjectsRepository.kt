@@ -1,15 +1,16 @@
 package com.hiromishikata.timetrackingradio.usecase
 
 import com.hiromishikata.timetrackingradio.domain.EndpointProjectsRepository
+import com.hiromishikata.timetrackingradio.domain.StoredEndpointProjects
 
-class FakeEndpointProjectsRepository(initial: List<String>? = null) : EndpointProjectsRepository {
-    var stored: List<String>? = initial
-    val writes = mutableListOf<List<String>>()
+class FakeEndpointProjectsRepository(initial: StoredEndpointProjects? = null) : EndpointProjectsRepository {
+    var stored: StoredEndpointProjects? = initial
+    val writes = mutableListOf<StoredEndpointProjects>()
 
-    override fun read(): List<String>? = stored
+    override fun read(): StoredEndpointProjects? = stored
 
-    override fun write(names: List<String>) {
-        writes += names
-        stored = names
+    override fun write(stored: StoredEndpointProjects) {
+        writes += stored
+        this.stored = stored
     }
 }

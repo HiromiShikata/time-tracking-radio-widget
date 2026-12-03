@@ -238,14 +238,14 @@ class WidgetControllerTest {
     }
 
     @Test
-    fun refreshPublishesEndpointProjectsInOrderAndKeepsThemForMissingOrRejectedResponses() {
+    fun refreshUsesEndpointProjectsOnlyForTheEndpointUrlThatProvidedThem() {
         context.getSharedPreferences(SETTINGS_PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().commit()
         KeyValueWidgetSettingsRepository(store).write(settings)
         val renderedSettings = mutableListOf<WidgetSettings?>()
+        val settingsForEndpointB = WidgetSettings("https://example.com/other", listOf("project-c", "project-d"))
         val transport = FakeHttpTransport(
             ArrayDeque(
                 listOf(
-                    { HttpResponse(200, null, """{"result":"ok","selection":null}""") },
                     { HttpResponse(200, null, """{"result":"ok","selection":null,"projects":["project-b","project-a"]}""") },
                     { HttpResponse(200, null, """{"result":"ok","selection":null}""") },
                     { HttpResponse(200, null, """{"result":"ng","message":"wrong key"}""") },
@@ -260,16 +260,15 @@ class WidgetControllerTest {
         )
 
         runBlocking { controller.refresh() }
-        runBlocking { controller.refresh() }
+        KeyValueWidgetSettingsRepository(store).write(settingsForEndpointB)
         runBlocking { controller.refresh() }
         runBlocking { controller.refresh() }
 
         assertEquals(
             listOf(
-                settings,
                 settings.copy(projects = listOf("project-b", "project-a")),
-                settings.copy(projects = listOf("project-b", "project-a")),
-                settings.copy(projects = listOf("project-b", "project-a")),
+                settingsForEndpointB,
+                settingsForEndpointB,
             ),
             renderedSettings,
         )

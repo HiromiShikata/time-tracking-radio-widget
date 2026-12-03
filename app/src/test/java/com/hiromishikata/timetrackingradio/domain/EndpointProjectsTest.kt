@@ -26,13 +26,26 @@ class EndpointProjectsTest {
     }
 
     @Test
-    fun endpointProjectsTakePrecedenceWithoutChangingOtherWidgetSettings() {
-        val local = listOf("project-a", "project-b")
-        val endpoint = listOf("project-b")
-        val settings = WidgetSettings("https://example.com", local)
-        assertEquals(endpoint, effectiveProjectNames(endpoint, local))
-        assertEquals(local, effectiveProjectNames(null, local))
-        assertEquals(settings.copy(projects = endpoint), settings.withEndpointProjects(endpoint))
+    fun endpointProjectsAreUsedOnlyForTheMatchingEndpointUrl() {
+        data class Case(
+            val name: String,
+            val stored: StoredEndpointProjects?,
+            val endpointUrl: String,
+            val localProjects: List<String>,
+            val expected: List<String>,
+        )
+        val cases = listOf(
+            Case("same URL", StoredEndpointProjects("https://example.com/a", listOf("project-b")), "https://example.com/a", listOf("project-a"), listOf("project-b")),
+            Case("different URL", StoredEndpointProjects("https://example.com/a", listOf("project-b")), "https://example.com/b", listOf("project-a"), listOf("project-a")),
+            Case("no stored list", null, "https://example.com/a", listOf("project-a"), listOf("project-a")),
+        )
+        cases.forEach { case ->
+            assertEquals("case=${case.name}", case.expected, effectiveProjectNames(case.stored, case.endpointUrl, case.localProjects))
+        }
+
+        val settings = WidgetSettings("https://example.com/a", listOf("project-a"))
+        assertEquals(settings.copy(projects = listOf("project-b")), settings.withEndpointProjects(StoredEndpointProjects(settings.endpointUrl, listOf("project-b"))))
+        assertEquals(settings, settings.withEndpointProjects(StoredEndpointProjects("https://example.com/b", listOf("project-b"))))
         assertEquals(settings, settings.withEndpointProjects(null))
     }
 }
