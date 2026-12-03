@@ -57,6 +57,15 @@
             android:textColor="@color/white"
             android:textSize="18sp" />
 
+        <TextView
+            android:id="@+id/projects_override_note"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/projects_override_note"
+            android:textColor="@color/white"
+            android:textSize="14sp" />
+
         <EditText
             android:id="@+id/projects_input"
             android:layout_width="match_parent"
@@ -69,15 +78,6 @@
             android:minLines="4"
             android:padding="12dp"
             android:textColor="@color/white" />
-
-        <TextView
-            android:id="@+id/projects_override_note"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="@string/projects_override_note"
-            android:textColor="@color/white"
-            android:textSize="14sp" />
 
         <Switch
             android:id="@+id/show_status_details_switch"
