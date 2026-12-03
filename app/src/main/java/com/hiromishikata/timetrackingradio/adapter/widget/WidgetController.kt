@@ -204,7 +204,9 @@ class WidgetController(
                     snapshots = lockedSnapshots,
                     afterSendingStarted = { publishInFlight() },
                     applyEndpointProjects = { projects ->
-                        ApplyEndpointProjectsUseCase(endpointProjects, recorderFor(settings.read())).execute(projects)
+                        settings.read()?.let { loaded ->
+                            ApplyEndpointProjectsUseCase(endpointProjects, recorderFor(loaded)).execute(projects, loaded.endpointUrl)
+                        }
                     },
                 ) { clock() }.executeUnstamped(cell, selections)
             } finally {
@@ -223,7 +225,9 @@ class WidgetController(
                         selectionsFor(loaded),
                         lockedSnapshots,
                         applyEndpointProjects = { projects ->
-                            ApplyEndpointProjectsUseCase(endpointProjects, recorderFor(settings.read())).execute(projects)
+                            settings.read()?.let { loaded ->
+                                ApplyEndpointProjectsUseCase(endpointProjects, recorderFor(loaded)).execute(projects, loaded.endpointUrl)
+                            }
                         },
                     ) { clock() }.execute()
                 } finally {
@@ -316,7 +320,9 @@ class WidgetController(
                 snapshots = lockedSnapshots,
                 afterSendingStarted = { sendingStarted(cell, tappedAt) },
                 applyEndpointProjects = { projects ->
-                    ApplyEndpointProjectsUseCase(endpointProjects, recorderFor(settings.read())).execute(projects)
+                    settings.read()?.let { loaded ->
+                        ApplyEndpointProjectsUseCase(endpointProjects, recorderFor(loaded)).execute(projects, loaded.endpointUrl)
+                    }
                 },
             ) { clock() }.execute(request, tappedAt)
         } catch (unavailable: NetworkUnavailableException) {

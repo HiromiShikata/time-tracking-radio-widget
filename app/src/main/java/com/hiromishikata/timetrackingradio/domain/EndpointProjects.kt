@@ -12,6 +12,8 @@ sealed interface EndpointProjects {
     data class Invalid(val reason: String) : EndpointProjects
 }
 
+data class StoredEndpointProjects(val endpointUrl: String, val names: List<String>)
+
 fun parseEndpointProjects(root: JsonObject): EndpointProjects {
     val element = root["projects"] ?: return EndpointProjects.NotProvided
     val array = element as? JsonArray ?: return EndpointProjects.Invalid("not an array")
@@ -30,8 +32,12 @@ fun parseEndpointProjects(root: JsonObject): EndpointProjects {
     return EndpointProjects.Provided(names)
 }
 
-fun effectiveProjectNames(endpointProjects: List<String>?, localProjects: List<String>): List<String> =
-    endpointProjects ?: localProjects
+fun effectiveProjectNames(
+    storedEndpointProjects: StoredEndpointProjects?,
+    endpointUrl: String,
+    localProjects: List<String>,
+): List<String> =
+    if (storedEndpointProjects?.endpointUrl == endpointUrl) storedEndpointProjects.names else localProjects
 
-fun WidgetSettings.withEndpointProjects(endpointProjects: List<String>?): WidgetSettings =
-    copy(projects = effectiveProjectNames(endpointProjects, projects))
+fun WidgetSettings.withEndpointProjects(storedEndpointProjects: StoredEndpointProjects?): WidgetSettings =
+    copy(projects = effectiveProjectNames(storedEndpointProjects, endpointUrl, projects))
