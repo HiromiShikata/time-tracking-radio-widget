@@ -40,7 +40,7 @@ object UpdateCheckScheduler {
     }
 
     fun scheduleNextDaily(context: Context, now: Instant) {
-        enqueueNextDaily(context, now, ExistingWorkPolicy.APPEND_OR_REPLACE)
+        enqueueNextDaily(context, now, ExistingWorkPolicy.REPLACE)
     }
 
     private fun enqueueNextDaily(context: Context, now: Instant, policy: ExistingWorkPolicy) {

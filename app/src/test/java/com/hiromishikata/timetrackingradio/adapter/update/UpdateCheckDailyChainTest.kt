@@ -157,16 +157,20 @@ class UpdateCheckDailyChainTest {
         }
     }
 
-    private fun runScheduledDailyRunThroughWorkManager(): WorkInfo {
+    private fun isFinishedOrReplaced(info: WorkInfo?): Boolean = info == null || info.state.isFinished
+
+    private fun runScheduledDailyRunThroughWorkManager(): WorkInfo? {
         val first = activeDailyRuns().single()
         val driver = WorkManagerTestInitHelper.getTestDriver(context)!!
         driver.setInitialDelayMet(first.id)
         driver.setAllConstraintsMet(first.id)
         val deadline = System.currentTimeMillis() + 10_000L
-        while (!WorkManager.getInstance(context).getWorkInfoById(first.id).get()!!.state.isFinished && System.currentTimeMillis() < deadline) {
+        while (!isFinishedOrReplaced(WorkManager.getInstance(context).getWorkInfoById(first.id).get()) &&
+            System.currentTimeMillis() < deadline
+        ) {
             Thread.sleep(20L)
         }
-        return WorkManager.getInstance(context).getWorkInfoById(first.id).get()!!
+        return WorkManager.getInstance(context).getWorkInfoById(first.id).get()
     }
 
     private data class ChainOutcomeCase(val name: String, val repository: ReleaseRepository)
@@ -198,7 +202,7 @@ class UpdateCheckDailyChainTest {
             UpdateCheckScheduler.schedule(context, Instant.parse("2026-11-10T00:00:00Z"))
             val first = activeDailyRuns().single()
             val finished = runScheduledDailyRunThroughWorkManager()
-            assertTrue("${case.name}: the first run is ${finished.state}", finished.state.isFinished)
+            assertTrue("${case.name}: the first run is $finished", isFinishedOrReplaced(finished))
             val next = WorkManager.getInstance(context).getWorkInfosForUniqueWork(UpdateCheckScheduler.DAILY_UNIQUE_WORK_NAME).get()
                 .single { it.id != first.id && it.state != WorkInfo.State.CANCELLED }
             assertEquals("${case.name}: the next daily run is ${next.state}", WorkInfo.State.ENQUEUED, next.state)
