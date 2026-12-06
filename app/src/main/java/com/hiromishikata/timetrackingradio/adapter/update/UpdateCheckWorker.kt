@@ -43,6 +43,7 @@ class UpdateCheckWorker(context: Context, parameters: WorkerParameters) : Corout
             UpdateNotifier(applicationContext),
             recorder,
             UpdateCheckScheduler.lastCheckRepository(applicationContext),
+            UpdateCheckScheduler.lastNotificationRepository(applicationContext),
         ) { Instant.now() }
         when (useCase.execute(installedName)) {
             UpdateCheckStatus.COMPLETED -> Result.success()

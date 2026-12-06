@@ -2,6 +2,7 @@ package com.hiromishikata.timetrackingradio.ui
 
 import android.Manifest
 import android.app.Activity
+import android.app.TimePickerDialog
 import android.appwidget.AppWidgetManager
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -27,6 +28,7 @@ import com.hiromishikata.timetrackingradio.adapter.http.HttpSelectionRepository
 import com.hiromishikata.timetrackingradio.adapter.http.HttpTransport
 import com.hiromishikata.timetrackingradio.adapter.http.HttpUrlConnectionTransport
 import com.hiromishikata.timetrackingradio.adapter.store.KeyValueDiagnosticLogRepository
+import com.hiromishikata.timetrackingradio.adapter.store.KeyValueUpdateCheckTimeRepository
 import com.hiromishikata.timetrackingradio.adapter.store.KeyValueWidgetSettingsRepository
 import com.hiromishikata.timetrackingradio.adapter.store.SETTINGS_PREFERENCES_NAME
 import com.hiromishikata.timetrackingradio.adapter.store.SharedPreferencesKeyValueStore
@@ -39,6 +41,7 @@ import com.hiromishikata.timetrackingradio.adapter.widget.deviceStateExceptionSu
 import com.hiromishikata.timetrackingradio.domain.DiagnosticEventType
 import com.hiromishikata.timetrackingradio.domain.ConnectionCheckResult
 import com.hiromishikata.timetrackingradio.domain.DiagnosticRecorder
+import com.hiromishikata.timetrackingradio.domain.UpdateCheckTimeUtc
 import com.hiromishikata.timetrackingradio.domain.UpdateSetupStep
 import com.hiromishikata.timetrackingradio.domain.updateSetupSteps
 import com.hiromishikata.timetrackingradio.domain.describeFailure
@@ -61,6 +64,7 @@ class SettingsActivity : Activity() {
         SharedPreferencesKeyValueStore(getSharedPreferences(SETTINGS_PREFERENCES_NAME, MODE_PRIVATE))
     }
     private val settingsRepository by lazy { KeyValueWidgetSettingsRepository(store) }
+    private val updateCheckTimeRepository by lazy { KeyValueUpdateCheckTimeRepository(store) }
     private val diagnosticLog by lazy { KeyValueDiagnosticLogRepository(store) }
     private val widgetId by lazy {
         intent?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
@@ -91,6 +95,8 @@ class SettingsActivity : Activity() {
         findViewById<TextView>(R.id.log_text).movementMethod = ScrollingMovementMethod.getInstance()
         findViewById<Button>(R.id.install_permission_button).setOnClickListener { openUnknownAppSourcesSettings() }
         findViewById<Button>(R.id.update_notification_guide_button).setOnClickListener { openNotificationSettings() }
+        findViewById<Button>(R.id.update_check_time_button).setOnClickListener { openUpdateCheckTimePicker() }
+        renderUpdateCheckTime()
         renderLog()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             currentSetupSteps().contains(UpdateSetupStep.RequestNotificationPermission)
@@ -101,7 +107,6 @@ class SettingsActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        enqueueForegroundUpdateCheck()
         val installStepVisibility = if (currentSetupSteps().contains(UpdateSetupStep.OpenUnknownAppSources)) View.VISIBLE else View.GONE
         findViewById<TextView>(R.id.install_permission_guide).visibility = installStepVisibility
         findViewById<Button>(R.id.install_permission_button).visibility = installStepVisibility
@@ -110,14 +115,26 @@ class SettingsActivity : Activity() {
         findViewById<Button>(R.id.update_notification_guide_button).visibility = notificationStepVisibility
     }
 
-    private fun enqueueForegroundUpdateCheck() {
+    fun chooseUpdateCheckTime(hour: Int, minute: Int) {
+        updateCheckTimeRepository.write(UpdateCheckTimeUtc(hour, minute))
         try {
-            UpdateCheckScheduler.enqueueForegroundCheckIfDue(this, Instant.now())
+            UpdateCheckScheduler.reschedule(this)
         } catch (failure: Exception) {
             val detail = describeFailure(failure)
-            Log.e(TAG, "foreground update check was not enqueued: $detail")
+            Log.e(TAG, "daily update check was not rescheduled: $detail")
             updateDiagnosticRecorder(this).record(DiagnosticEventType.EXCEPTION, detail)
         }
+        renderUpdateCheckTime()
+    }
+
+    private fun openUpdateCheckTimePicker() {
+        val stored = updateCheckTimeRepository.read()
+        TimePickerDialog(this, { _, hour, minute -> chooseUpdateCheckTime(hour, minute) }, stored.hour, stored.minute, true).show()
+    }
+
+    private fun renderUpdateCheckTime() {
+        findViewById<Button>(R.id.update_check_time_button).text =
+            getString(R.string.update_check_time_label, updateCheckTimeRepository.read().displayText())
     }
 
     private fun kickPendingTaps() {

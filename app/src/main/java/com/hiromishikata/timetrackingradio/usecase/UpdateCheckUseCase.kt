@@ -7,6 +7,7 @@ import com.hiromishikata.timetrackingradio.domain.CommunicationFailedException
 import com.hiromishikata.timetrackingradio.domain.DiagnosticEventType
 import com.hiromishikata.timetrackingradio.domain.DiagnosticSink
 import com.hiromishikata.timetrackingradio.domain.LastUpdateCheckRepository
+import com.hiromishikata.timetrackingradio.domain.LastUpdateNotificationRepository
 import com.hiromishikata.timetrackingradio.domain.ReleaseChanges
 import com.hiromishikata.timetrackingradio.domain.ReleaseRepository
 import com.hiromishikata.timetrackingradio.domain.UpdateAnnouncer
@@ -16,6 +17,7 @@ import com.hiromishikata.timetrackingradio.domain.notificationActiveDetail
 import com.hiromishikata.timetrackingradio.domain.notificationConditionsDetail
 import com.hiromishikata.timetrackingradio.domain.parseSemanticVersion
 import java.time.Instant
+import java.time.ZoneOffset
 
 enum class UpdateCheckStatus { COMPLETED, RETRY, RETRY_DOWNLOAD, FAILED }
 
@@ -25,6 +27,7 @@ class UpdateCheckUseCase(
     private val announcer: UpdateAnnouncer,
     private val diagnostics: DiagnosticSink,
     private val lastChecked: LastUpdateCheckRepository,
+    private val lastNotified: LastUpdateNotificationRepository,
     private val clock: () -> Instant,
 ) {
     fun execute(installedVersionName: String): UpdateCheckStatus {
@@ -73,6 +76,11 @@ class UpdateCheckUseCase(
                 announce = AnnounceOutcome.NOT_PERMITTED,
             )
         }
+        if (lastNotified.read() == clock().atZone(ZoneOffset.UTC).toLocalDate()) {
+            recordCheck(installedName, latestText, DECISION_NEWER_AVAILABLE, DOWNLOAD_SKIPPED, REASON_ALREADY_NOTIFIED, permitted, false)
+            lastChecked.write(clock())
+            return UpdateCheckStatus.COMPLETED
+        }
         val apk = try {
             downloads.download(decision.apkDownloadUrl, decision.apkSizeBytes, decision.version)
         } catch (failure: ApkDownloadException) {
@@ -85,6 +93,7 @@ class UpdateCheckUseCase(
             recordCheck(installedName, latestText, DECISION_NEWER_AVAILABLE, DOWNLOAD_OK, failure.message.orEmpty(), permitted, false)
             return UpdateCheckStatus.FAILED
         }
+        if (outcome.posted) lastNotified.write(clock().atZone(ZoneOffset.UTC).toLocalDate())
         val activeAfterPost = if (outcome.posted) announcer.isUpdateNotificationActive() else null
         return complete(
             installedName,
@@ -136,6 +145,7 @@ class UpdateCheckUseCase(
     }
 
     private companion object {
+        const val REASON_ALREADY_NOTIFIED = "an update notification was already posted today (UTC)"
         const val LATEST_NONE = "none"
         const val DECISION_CHECK_FAILED = "check_failed"
         const val DECISION_NEWER_AVAILABLE = "newer_available"
