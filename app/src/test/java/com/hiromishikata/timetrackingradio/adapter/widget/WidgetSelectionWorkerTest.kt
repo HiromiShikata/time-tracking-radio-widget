@@ -17,6 +17,7 @@ import com.hiromishikata.timetrackingradio.adapter.store.KeyValueQueuedTapReposi
 import com.hiromishikata.timetrackingradio.adapter.store.KeyValueWidgetSettingsRepository
 import com.hiromishikata.timetrackingradio.adapter.store.SETTINGS_PREFERENCES_NAME
 import com.hiromishikata.timetrackingradio.adapter.update.UpdateCheckScheduler
+import com.hiromishikata.timetrackingradio.adapter.update.UpdateCheckWorker
 import com.hiromishikata.timetrackingradio.domain.ActivityKind
 import com.hiromishikata.timetrackingradio.domain.CellKey
 import com.hiromishikata.timetrackingradio.domain.Selection
@@ -70,8 +71,7 @@ class WidgetSelectionWorkerTest {
 
     private data class RunCase(val name: String, val input: Data, val expectedMethods: List<String>)
 
-    private val updateCheckOnceWorkName = "app-update-check-once"
-    private val defaultUpdateCheckTrigger = WidgetSelectionWorker.updateCheckTrigger
+    private val updateCheckWorkNames = listOf("app-update-check", "app-update-check-once", "app-update-check-foreground")
 
     @Before
     fun setUp() {
@@ -85,7 +85,6 @@ class WidgetSelectionWorkerTest {
     @After
     fun tearDown() {
         restoreDefaultWidgetFactories()
-        WidgetSelectionWorker.updateCheckTrigger = defaultUpdateCheckTrigger
     }
 
     private fun runWorker(input: Data): ListenableWorker.Result =
@@ -122,12 +121,15 @@ class WidgetSelectionWorkerTest {
     }
 
     @Test
-    fun aSelectionRunEnqueuesAnUpdateCheckOnlyWhenTheLastCheckIsOlderThanOneHour() {
-        data class Case(val name: String, val lastCheckedAgo: Duration?, val expectEnqueued: Boolean)
+    fun aSelectionRunNeverEnqueuesAnUpdateCheckWhateverTheLastCheckAge() {
+        data class Case(val name: String, val lastCheckedAgo: Duration?, val input: () -> Data)
         val cases = listOf(
-            Case("no timestamp", null, true),
-            Case("two hours old", Duration.ofHours(2), true),
-            Case("30 minutes old", Duration.ofMinutes(30), false),
+            Case("no timestamp, a refresh", null) { Data.EMPTY },
+            Case("two hours old, a refresh", Duration.ofHours(2)) { Data.EMPTY },
+            Case("two days old, a refresh", Duration.ofDays(2)) { Data.EMPTY },
+            Case("30 minutes old, a refresh", Duration.ofMinutes(30)) { Data.EMPTY },
+            Case("no timestamp, a tap", null) { acceptedTapInput() },
+            Case("two hours old, a tap", Duration.ofHours(2)) { acceptedTapInput() },
         )
         cases.forEach { case ->
             installWorkManagerForTests(context)
@@ -135,10 +137,15 @@ class WidgetSelectionWorkerTest {
             KeyValueWidgetSettingsRepository(widgetPreferences(context)).write(WIDGET_TEST_SETTINGS)
             case.lastCheckedAgo?.let { UpdateCheckScheduler.lastCheckRepository(context).write(Instant.now().minus(it)) }
             transport = EchoSelectionTransport()
-            val result = runWorker(Data.EMPTY)
+            val input = case.input()
+            val result = runWorker(input)
             assertTrue("case=${case.name} result=$result", result is ListenableWorker.Result.Success)
-            val enqueued = WorkManager.getInstance(context).getWorkInfosForUniqueWork(updateCheckOnceWorkName).get().isNotEmpty()
-            assertEquals("case=${case.name}", case.expectEnqueued, enqueued)
+            updateCheckWorkNames.forEach { workName ->
+                val infos = WorkManager.getInstance(context).getWorkInfosForUniqueWork(workName).get()
+                assertTrue("case=${case.name} work=$workName infos=$infos", infos.isEmpty())
+            }
+            val updateCheckWork = WorkManager.getInstance(context).getWorkInfosByTag(UpdateCheckWorker::class.java.name).get()
+            assertTrue("case=${case.name} infos=$updateCheckWork", updateCheckWork.isEmpty())
         }
     }
 
@@ -525,58 +532,12 @@ class WidgetSelectionWorkerTest {
     }
 
     @Test
-    fun anUpdateCheckTriggerFailureNeverChangesTheTapOrTheResult() {
-        WidgetSelectionWorker.updateCheckTrigger = { _, _ -> throw IllegalStateException("enqueue failed") }
-        val result = runWorker(acceptedTapInput())
-        assertTrue("result=$result", result is ListenableWorker.Result.Success)
-        assertEquals("the selection was posted once", 1, transport.requests.count { it.method == "POST" })
-        assertEquals(Selection(meeting, since), widgetSnapshots(context).read().selection)
-        val last = rendered.last()
-        assertNull("the last rendered screen still shows a sending cell", last.sending)
-        assertEquals("the saved selection is projected on the tapped cell", R.drawable.cell_selected, renderedCellDrawableResId(context, last, meeting))
-    }
-
-    @Test
-    fun theUpdateCheckTriggerRunsAfterAFinishedSelection() {
-        data class Case(
-            val name: String,
-            val transport: HttpTransport,
-            val expectedResult: Class<out ListenableWorker.Result>,
-            val expectedInvocations: Int,
-        )
-        val cases = listOf(
-            Case("a finished selection", EchoSelectionTransport(), ListenableWorker.Result.Success::class.java, 1),
-            Case(
-                "a selection that is retried by a scheduled drain",
-                FailingTapTransport(IOException("unexpected end of stream"), false),
-                ListenableWorker.Result.Success::class.java,
-                0,
-            ),
-        )
-        cases.forEach { case ->
-            resetWidgetState()
-            rendered.clear()
-            val invocations = mutableListOf<Instant>()
-            WidgetSelectionWorker.updateCheckTrigger = { _, now -> invocations += now }
-            WidgetSelectionWorker.controllerFactory = {
-                WidgetController(it, { case.transport }, { EchoSelectionTransport() }, publish = { _, snapshot -> rendered += snapshot })
-            }
-            val result = runWorker(acceptedTapInput())
-            assertTrue("case=${case.name} result=$result", case.expectedResult.isInstance(result))
-            assertEquals("case=${case.name}", case.expectedInvocations, invocations.size)
-        }
-    }
-
-    @Test
-    fun theUpdateCheckTriggerDoesNotRunAfterAGenericSelectionFailure() {
+    fun aGenericSelectionFailureClearsTheRingOfTheTap() {
         transport = EchoSelectionTransport { throw IllegalStateException("boom") }
-        val invocations = mutableListOf<Instant>()
-        WidgetSelectionWorker.updateCheckTrigger = { _, now -> invocations += now }
         val result = runWorker(acceptedTapInput())
         assertTrue("result=$result", result is ListenableWorker.Result.Success)
         assertNull("the stored snapshot still holds the tap's ring", widgetSnapshots(context).read().sending)
         assertNull("the last rendered screen still shows the tap's ring", rendered.last().sending)
-        assertEquals("the update-check trigger ran after a generic failure", 0, invocations.size)
     }
 
     private fun resetWidgetState() {

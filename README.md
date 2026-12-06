@@ -87,7 +87,7 @@ When provided for the endpoint URL configured in settings, the endpoint project 
 
 ## Updates
 
-The app checks the latest GitHub release every 6 hours. Two more triggers start a check when the network is connected: a selection run that completes normally (a tap that was sent and answered, or a refresh that was read) when the last completed check is more than six hours old, and the settings screen opening, at most once a minute (the foreground check). A selection that is retried or fails does not trigger a check.
+The app checks the latest GitHub release once a day, at a time of day in UTC that is set in the settings screen (default 11:00 UTC). Changing the time reschedules the next check at once. At most one update notification is posted per UTC day: when a notification was already posted that day, a later check on the same day, such as a retry or a check after the time was moved later, downloads and posts nothing.
 
 When a newer release has an APK asset, the app downloads the APK in the background first. The download is written to a partial file, its size is compared with the size of the release asset, and only a file with the matching size is kept. The notification is posted only after that. The install is handed to Android through a PackageInstaller session, so the owner only approves it: the Android install confirmation appears when the owner opens the app, or, if the app is in the background, as a notification to tap.
 

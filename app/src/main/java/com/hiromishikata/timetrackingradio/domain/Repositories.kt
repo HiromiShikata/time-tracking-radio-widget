@@ -1,6 +1,7 @@
 package com.hiromishikata.timetrackingradio.domain
 
 import java.time.Instant
+import java.time.LocalDate
 
 interface SelectionRepository {
     fun read(): SelectionResponse
@@ -38,4 +39,16 @@ interface LastUpdateCheckRepository {
     fun read(): Instant?
 
     fun write(at: Instant)
+}
+
+interface UpdateCheckTimeRepository {
+    fun read(): UpdateCheckTimeUtc
+
+    fun write(time: UpdateCheckTimeUtc)
+}
+
+interface LastUpdateNotificationRepository {
+    fun read(): LocalDate?
+
+    fun write(day: LocalDate)
 }
