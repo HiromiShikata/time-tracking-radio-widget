@@ -157,6 +157,55 @@ class UpdateCheckDailyChainTest {
         }
     }
 
+    private fun runScheduledDailyRunThroughWorkManager(): WorkInfo {
+        val first = activeDailyRuns().single()
+        val driver = WorkManagerTestInitHelper.getTestDriver(context)!!
+        driver.setInitialDelayMet(first.id)
+        driver.setAllConstraintsMet(first.id)
+        val deadline = System.currentTimeMillis() + 10_000L
+        while (!WorkManager.getInstance(context).getWorkInfoById(first.id).get()!!.state.isFinished && System.currentTimeMillis() < deadline) {
+            Thread.sleep(20L)
+        }
+        return WorkManager.getInstance(context).getWorkInfoById(first.id).get()!!
+    }
+
+    private data class ChainOutcomeCase(val name: String, val repository: ReleaseRepository)
+
+    @Test
+    fun theNextDailyRunStaysEnqueuedWhenTheRunThatScheduledItFailsOrThrows() {
+        val upToDate = repositoryReturning(
+            listOf(LatestRelease(com.hiromishikata.timetrackingradio.domain.SemanticVersion(0, 0, 0), null, null)),
+        )
+        val cases = listOf(
+            ChainOutcomeCase("the check completes", upToDate),
+            ChainOutcomeCase(
+                "the check throws an unexpected exception",
+                object : ReleaseRepository {
+                    override fun readRecent(): List<LatestRelease> = throw IllegalStateException("unexpected boom")
+                },
+            ),
+            ChainOutcomeCase(
+                "the check asks for a retry",
+                object : ReleaseRepository {
+                    override fun readRecent(): List<LatestRelease> = throw CommunicationFailedException("down")
+                },
+            ),
+        )
+        cases.forEach { case ->
+            setUp()
+            UpdateCheckWorker.nowProvider = { Instant.parse("2026-11-10T12:00:00Z") }
+            UpdateCheckWorker.releaseRepositoryFactory = { _, _ -> case.repository }
+            UpdateCheckScheduler.schedule(context, Instant.parse("2026-11-10T00:00:00Z"))
+            val first = activeDailyRuns().single()
+            val finished = runScheduledDailyRunThroughWorkManager()
+            assertTrue("${case.name}: the first run is ${finished.state}", finished.state.isFinished)
+            val next = WorkManager.getInstance(context).getWorkInfosForUniqueWork(UpdateCheckScheduler.DAILY_UNIQUE_WORK_NAME).get()
+                .single { it.id != first.id && it.state != WorkInfo.State.CANCELLED }
+            assertEquals("${case.name}: the next daily run is ${next.state}", WorkInfo.State.ENQUEUED, next.state)
+            assertEquals(case.name, Duration.ofHours(23).toMillis(), next.initialDelayMillis)
+        }
+    }
+
     @Test
     fun theStartupScheduleKeepsAnExistingRunAndASettingsChangeReplacesIt() {
         val now = Instant.parse("2026-11-10T00:00:00Z")
