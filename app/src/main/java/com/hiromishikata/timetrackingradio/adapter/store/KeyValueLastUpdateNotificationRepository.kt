@@ -3,6 +3,7 @@ package com.hiromishikata.timetrackingradio.adapter.store
 import com.hiromishikata.timetrackingradio.domain.LastUpdateNotificationRepository
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
+import java.util.logging.Logger
 
 class KeyValueLastUpdateNotificationRepository(private val store: KeyValueStore) : LastUpdateNotificationRepository {
     override fun read(): LocalDate? {
@@ -10,6 +11,7 @@ class KeyValueLastUpdateNotificationRepository(private val store: KeyValueStore)
         return try {
             LocalDate.parse(text)
         } catch (unparseable: DateTimeParseException) {
+            logger.warning("stored value for $LAST_NOTIFICATION_KEY is malformed; no notification is assumed")
             null
         }
     }
@@ -19,6 +21,7 @@ class KeyValueLastUpdateNotificationRepository(private val store: KeyValueStore)
     }
 
     private companion object {
+        val logger: Logger = Logger.getLogger("LastNotificationRepo")
         const val LAST_NOTIFICATION_KEY = "last_update_notification_on"
     }
 }

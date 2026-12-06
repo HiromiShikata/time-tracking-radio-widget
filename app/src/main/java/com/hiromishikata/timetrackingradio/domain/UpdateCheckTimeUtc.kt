@@ -4,6 +4,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneOffset
+import java.util.Locale
 
 data class UpdateCheckTimeUtc(val hour: Int, val minute: Int) {
     init {
@@ -16,7 +17,7 @@ data class UpdateCheckTimeUtc(val hour: Int, val minute: Int) {
         return if (today.isAfter(now)) today else today.plus(Duration.ofDays(1))
     }
 
-    fun displayText(): String = "%02d:%02d".format(hour, minute)
+    fun displayText(): String = String.format(Locale.ROOT, "%02d:%02d", hour, minute)
 
     companion object {
         val DEFAULT = UpdateCheckTimeUtc(11, 0)
