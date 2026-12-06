@@ -23,12 +23,15 @@ import com.hiromishikata.timetrackingradio.domain.ReleaseRepository
 import com.hiromishikata.timetrackingradio.domain.SemanticVersion
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.time.LocalDate
+import java.time.ZoneOffset
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = TestApplication::class)
@@ -123,4 +126,69 @@ class UpdateCheckWorkerTest {
         assertEquals(1, entries.size)
         assertTrue(entries.single().detail, entries.single().detail.contains("decision=up_to_date"))
     }
+
+    @Test
+    fun aPostedNotificationIsRememberedSoALaterRunOnTheSameUtcDayDownloadsAndAnnouncesNothing() {
+        installWorkManagerForTests(context)
+        Shadows.shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        UpdateCheckWorker.releaseRepositoryFactory = { _, _ ->
+            object : ReleaseRepository {
+                override fun readRecent(): List<LatestRelease> = listOf(LatestRelease(SemanticVersion(0, 0, 1), "https://example.com/app.apk", 4096L))
+            }
+        }
+        var downloads = 0
+        UpdateCheckWorker.downloaderFactory = {
+            object : ApkDownloadRepository {
+                override fun download(url: String, expectedSizeBytes: Long, version: SemanticVersion): File {
+                    downloads += 1
+                    return File("updates/app-update.apk")
+                }
+            }
+        }
+        val dayBefore = LocalDate.now(ZoneOffset.UTC)
+        val first = TestListenableWorkerBuilder<UpdateCheckWorker>(context).build().startWork().get()
+        val second = TestListenableWorkerBuilder<UpdateCheckWorker>(context).build().startWork().get()
+        val dayAfter = LocalDate.now(ZoneOffset.UTC)
+        assertTrue("first=$first", first is ListenableWorker.Result.Success)
+        assertTrue("second=$second", second is ListenableWorker.Result.Success)
+        assertEquals("the second run downloaded again", 1, downloads)
+        assertTrue(
+            "the stored day is ${UpdateCheckScheduler.lastNotificationRepository(context).read()}",
+            UpdateCheckScheduler.lastNotificationRepository(context).read() in listOf(dayBefore, dayAfter),
+        )
+        val entries = KeyValueDiagnosticLogRepository(widgetPreferences(context)).readAll()
+            .filter { it.type == DiagnosticEventType.UPDATE_CHECK }
+        assertEquals(2, entries.size)
+        assertTrue(entries.first().detail, entries.first().detail.contains("notified=true"))
+        assertTrue(entries.last().detail, entries.last().detail.contains("notified=false"))
+    }
+
+    @Test
+    fun aRunAfterAFailedDownloadOnTheSameDayStillAnnounces() {
+        installWorkManagerForTests(context)
+        Shadows.shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        UpdateCheckWorker.releaseRepositoryFactory = { _, _ ->
+            object : ReleaseRepository {
+                override fun readRecent(): List<LatestRelease> = listOf(LatestRelease(SemanticVersion(0, 0, 1), "https://example.com/app.apk", 4096L))
+            }
+        }
+        var downloads = 0
+        UpdateCheckWorker.downloaderFactory = {
+            object : ApkDownloadRepository {
+                override fun download(url: String, expectedSizeBytes: Long, version: SemanticVersion): File {
+                    downloads += 1
+                    if (downloads == 1) throw ApkDownloadException("download failed: java.net.UnknownHostException", networkReason = true)
+                    return File("updates/app-update.apk")
+                }
+            }
+        }
+        TestListenableWorkerBuilder<UpdateCheckWorker>(context).build().startWork().get()
+        assertNull(UpdateCheckScheduler.lastNotificationRepository(context).read())
+        TestListenableWorkerBuilder<UpdateCheckWorker>(context).build().startWork().get()
+        assertEquals(2, downloads)
+        val entries = KeyValueDiagnosticLogRepository(widgetPreferences(context)).readAll()
+            .filter { it.type == DiagnosticEventType.UPDATE_CHECK }
+        assertTrue(entries.last().detail, entries.last().detail.contains("notified=true"))
+    }
 }
+

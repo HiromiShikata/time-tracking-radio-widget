@@ -10,6 +10,7 @@ import com.hiromishikata.timetrackingradio.domain.CommunicationFailedException
 import com.hiromishikata.timetrackingradio.domain.DiagnosticEventType
 import com.hiromishikata.timetrackingradio.domain.DiagnosticSink
 import com.hiromishikata.timetrackingradio.domain.LastUpdateCheckRepository
+import com.hiromishikata.timetrackingradio.domain.LastUpdateNotificationRepository
 import com.hiromishikata.timetrackingradio.domain.LatestRelease
 import com.hiromishikata.timetrackingradio.domain.ReleaseChanges
 import com.hiromishikata.timetrackingradio.domain.ReleaseRepository
@@ -21,6 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.time.Instant
+import java.time.LocalDate
 
 private val downloadedApk = File("updates/app-update.apk")
 private val visibleConditions = NotificationConditions(
@@ -103,6 +105,17 @@ class UpdateCheckUseCaseTest {
         }
     }
 
+    private class InMemoryLastUpdateNotificationRepository(initial: LocalDate? = null) : LastUpdateNotificationRepository {
+        var stored: LocalDate? = initial
+            private set
+
+        override fun read(): LocalDate? = stored
+
+        override fun write(day: LocalDate) {
+            stored = day
+        }
+    }
+
     private val apkUrl = "https://example.com/app.apk"
     private val apkSize = 4096L
     private val checkedAt = Instant.parse("2026-11-09T02:19:03Z")
@@ -113,7 +126,9 @@ class UpdateCheckUseCaseTest {
         announcer: UpdateAnnouncer = RecordingAnnouncer(),
         diagnostics: DiagnosticSink = RecordingDiagnostics(),
         lastChecked: LastUpdateCheckRepository = InMemoryLastUpdateCheckRepository(),
-    ) = UpdateCheckUseCase(releases, downloads, announcer, diagnostics, lastChecked) { checkedAt }
+        lastNotified: LastUpdateNotificationRepository = InMemoryLastUpdateNotificationRepository(),
+        clock: () -> Instant = { checkedAt },
+    ) = UpdateCheckUseCase(releases, downloads, announcer, diagnostics, lastChecked, lastNotified, clock)
 
     @Test
     fun mapsEveryOutcomeToAStatusAndAnnouncesOnlyNewerPackages() {
@@ -524,6 +539,257 @@ class UpdateCheckUseCaseTest {
             val status = useCase(FakeRecentReleasesRepository { case.releases }, announcer = announcer).execute(case.installed)
             assertEquals(case.name, UpdateCheckStatus.COMPLETED, status)
             assertEquals(case.name, case.expectedAnnouncedChanges, announcer.announcedChanges)
+        }
+    }
+
+    private fun newerRelease(version: SemanticVersion = SemanticVersion(1, 0, 2)) = FakeReleaseRepository { LatestRelease(version, apkUrl, apkSize) }
+
+    @Test
+    fun aPostedNotificationWritesTheUtcDateOfTheClock() {
+        data class Case(val name: String, val outcome: AnnounceOutcome, val now: Instant, val expectedStored: LocalDate?)
+        val cases = listOf(
+            Case("alerted", AnnounceOutcome.ALERTED, Instant.parse("2026-11-09T11:00:00Z"), LocalDate.of(2026, 11, 9)),
+            Case("silent update", AnnounceOutcome.SILENT_UPDATE, Instant.parse("2026-11-09T11:00:00Z"), LocalDate.of(2026, 11, 9)),
+            Case("last second of the UTC day", AnnounceOutcome.ALERTED, Instant.parse("2026-11-09T23:59:59Z"), LocalDate.of(2026, 11, 9)),
+            Case("first second of the UTC day", AnnounceOutcome.ALERTED, Instant.parse("2026-11-10T00:00:00Z"), LocalDate.of(2026, 11, 10)),
+            Case("year end", AnnounceOutcome.ALERTED, Instant.parse("2026-12-31T23:59:59Z"), LocalDate.of(2026, 12, 31)),
+            Case("skipped because recently dismissed", AnnounceOutcome.SKIPPED_RECENTLY_DISMISSED, Instant.parse("2026-11-09T11:00:00Z"), null),
+            Case("not permitted outcome", AnnounceOutcome.NOT_PERMITTED, Instant.parse("2026-11-09T11:00:00Z"), null),
+        )
+        cases.forEach { case ->
+            val lastNotified = InMemoryLastUpdateNotificationRepository()
+            val status = useCase(
+                newerRelease(),
+                announcer = RecordingAnnouncer(outcome = case.outcome),
+                lastNotified = lastNotified,
+                clock = { case.now },
+            ).execute("1.0.1")
+            assertEquals(case.name, UpdateCheckStatus.COMPLETED, status)
+            assertEquals(case.name, case.expectedStored, lastNotified.read())
+        }
+    }
+
+    @Test
+    fun aSecondCheckOnTheSameUtcDayNeitherDownloadsNorAnnounces() {
+        data class Case(val name: String, val firstAt: Instant, val secondAt: Instant, val secondVersion: SemanticVersion)
+        val cases = listOf(
+            Case("same release a minute later", Instant.parse("2026-11-09T11:00:00Z"), Instant.parse("2026-11-09T11:01:00Z"), SemanticVersion(1, 0, 2)),
+            Case("same release at the end of the day", Instant.parse("2026-11-09T00:00:00Z"), Instant.parse("2026-11-09T23:59:59Z"), SemanticVersion(1, 0, 2)),
+            Case("a newer release published the same day", Instant.parse("2026-11-09T11:00:00Z"), Instant.parse("2026-11-09T15:00:00Z"), SemanticVersion(1, 0, 3)),
+        )
+        cases.forEach { case ->
+            val downloads = FakeApkDownloads()
+            val announcer = RecordingAnnouncer()
+            val lastNotified = InMemoryLastUpdateNotificationRepository()
+            val first = useCase(newerRelease(), downloads, announcer, lastNotified = lastNotified, clock = { case.firstAt }).execute("1.0.1")
+            val diagnostics = RecordingDiagnostics()
+            val second = useCase(
+                newerRelease(case.secondVersion),
+                downloads,
+                announcer,
+                diagnostics,
+                lastNotified = lastNotified,
+                clock = { case.secondAt },
+            ).execute("1.0.1")
+            assertEquals(case.name, UpdateCheckStatus.COMPLETED, first)
+            assertEquals(case.name, UpdateCheckStatus.COMPLETED, second)
+            assertEquals(case.name, 1, downloads.calls.size)
+            assertEquals(case.name, listOf(SemanticVersion(1, 0, 2) to downloadedApk), announcer.announced)
+            assertEquals(case.name, 1, diagnostics.recorded.size)
+            val (type, detail) = diagnostics.recorded.single()
+            assertEquals(case.name, DiagnosticEventType.UPDATE_CHECK, type)
+            assertTrue("${case.name}: $detail", detail.contains("notified=false"))
+            assertTrue("${case.name}: $detail", Regex("reason=[^,]*already posted today").containsMatchIn(detail))
+            assertEquals(case.name, case.firstAt.atZone(java.time.ZoneOffset.UTC).toLocalDate(), lastNotified.read())
+        }
+    }
+
+    @Test
+    fun aCheckOnTheNextUtcDayAnnouncesAgain() {
+        val downloads = FakeApkDownloads()
+        val announcer = RecordingAnnouncer()
+        val lastNotified = InMemoryLastUpdateNotificationRepository()
+        val checkTimes = listOf(
+            Instant.parse("2026-11-09T23:59:59Z"),
+            Instant.parse("2026-11-10T00:00:00Z"),
+            Instant.parse("2026-11-10T11:00:00Z"),
+            Instant.parse("2026-11-11T11:00:00Z"),
+        )
+        val expectedAnnouncements = listOf(1, 2, 2, 3)
+        val expectedStoredDays = listOf(LocalDate.of(2026, 11, 9), LocalDate.of(2026, 11, 10), LocalDate.of(2026, 11, 10), LocalDate.of(2026, 11, 11))
+        checkTimes.forEachIndexed { index, now ->
+            val status = useCase(newerRelease(), downloads, announcer, lastNotified = lastNotified, clock = { now }).execute("1.0.1")
+            assertEquals("check at $now", UpdateCheckStatus.COMPLETED, status)
+            assertEquals("announcements after $now", expectedAnnouncements[index], announcer.announced.size)
+            assertEquals("downloads after $now", expectedAnnouncements[index], downloads.calls.size)
+            assertEquals("stored day after $now", expectedStoredDays[index], lastNotified.read())
+        }
+    }
+
+    @Test
+    fun aFailedDownloadThenASuccessfulRetryOnTheSameDayAnnouncesExactlyOnce() {
+        data class Case(val name: String, val failure: ApkDownloadException, val expectedFirstStatus: UpdateCheckStatus)
+        val cases = listOf(
+            Case("network failure", ApkDownloadException("download failed: UnknownHostException", networkReason = true), UpdateCheckStatus.RETRY_DOWNLOAD),
+            Case("server failure", ApkDownloadException("HTTP 503"), UpdateCheckStatus.RETRY),
+        )
+        cases.forEach { case ->
+            var attempts = 0
+            val downloads = FakeApkDownloads { _, _ ->
+                attempts += 1
+                if (attempts == 1) throw case.failure else downloadedApk
+            }
+            val announcer = RecordingAnnouncer()
+            val lastNotified = InMemoryLastUpdateNotificationRepository()
+            val firstAt = Instant.parse("2026-11-09T11:00:00Z")
+            val first = useCase(newerRelease(), downloads, announcer, lastNotified = lastNotified, clock = { firstAt }).execute("1.0.1")
+            assertEquals(case.name, case.expectedFirstStatus, first)
+            assertEquals(case.name, emptyList<Pair<SemanticVersion, File>>(), announcer.announced)
+            assertNull(case.name, lastNotified.read())
+            val retryAt = firstAt.plusSeconds(300)
+            val retry = useCase(newerRelease(), downloads, announcer, lastNotified = lastNotified, clock = { retryAt }).execute("1.0.1")
+            assertEquals(case.name, UpdateCheckStatus.COMPLETED, retry)
+            assertEquals(case.name, listOf(SemanticVersion(1, 0, 2) to downloadedApk), announcer.announced)
+            assertEquals(case.name, LocalDate.of(2026, 11, 9), lastNotified.read())
+            val later = useCase(newerRelease(), downloads, announcer, lastNotified = lastNotified, clock = { retryAt.plusSeconds(3600) }).execute("1.0.1")
+            assertEquals(case.name, UpdateCheckStatus.COMPLETED, later)
+            assertEquals(case.name, 1, announcer.announced.size)
+            assertEquals(case.name, 2, downloads.calls.size)
+        }
+    }
+
+    @Test
+    fun aNotificationThatWasNotPostedLeavesTheDayOpenForTheNextCheck() {
+        val downloads = FakeApkDownloads()
+        val dismissed = RecordingAnnouncer(outcome = AnnounceOutcome.SKIPPED_RECENTLY_DISMISSED)
+        val lastNotified = InMemoryLastUpdateNotificationRepository()
+        val firstAt = Instant.parse("2026-11-09T11:00:00Z")
+        useCase(newerRelease(), downloads, dismissed, lastNotified = lastNotified, clock = { firstAt }).execute("1.0.1")
+        assertNull(lastNotified.read())
+        val posting = RecordingAnnouncer()
+        val status = useCase(
+            newerRelease(),
+            downloads,
+            posting,
+            lastNotified = lastNotified,
+            clock = { firstAt.plusSeconds(300) },
+        ).execute("1.0.1")
+        assertEquals(UpdateCheckStatus.COMPLETED, status)
+        assertEquals(1, dismissed.announced.size)
+        assertEquals(1, posting.announced.size)
+        assertEquals(LocalDate.of(2026, 11, 9), lastNotified.read())
+    }
+
+    @Test
+    fun aFailedAnnounceDoesNotConsumeTheDay() {
+        val downloads = FakeApkDownloads()
+        val lastNotified = InMemoryLastUpdateNotificationRepository()
+        val firstAt = Instant.parse("2026-11-09T11:00:00Z")
+        val failed = useCase(
+            newerRelease(),
+            downloads,
+            ThrowingAnnouncer(RuntimeException("notification failed")),
+            lastNotified = lastNotified,
+            clock = { firstAt },
+        ).execute("1.0.1")
+        assertEquals(UpdateCheckStatus.FAILED, failed)
+        assertNull(lastNotified.read())
+        val announcer = RecordingAnnouncer()
+        val retried = useCase(newerRelease(), downloads, announcer, lastNotified = lastNotified, clock = { firstAt.plusSeconds(60) }).execute("1.0.1")
+        assertEquals(UpdateCheckStatus.COMPLETED, retried)
+        assertEquals(1, announcer.announced.size)
+    }
+
+    @Test
+    fun aDayAlreadyConsumedStillLetsTheOtherOutcomesThrough() {
+        data class Case(
+            val name: String,
+            val installed: String,
+            val release: () -> LatestRelease,
+            val permitted: Boolean,
+            val expectedStatus: UpdateCheckStatus,
+            val expectedDetailParts: List<String>,
+        )
+        val cases = listOf(
+            Case(
+                "up to date",
+                "1.0.2",
+                { LatestRelease(SemanticVersion(1, 0, 2), apkUrl, apkSize) },
+                true,
+                UpdateCheckStatus.COMPLETED,
+                listOf("decision=up_to_date", "download=none", "notified=false"),
+            ),
+            Case(
+                "newer without an apk",
+                "1.0.1",
+                { LatestRelease(SemanticVersion(1, 0, 2), null, null) },
+                true,
+                UpdateCheckStatus.COMPLETED,
+                listOf("decision=newer_without_apk", "download=none", "notified=false"),
+            ),
+            Case(
+                "notifications not permitted",
+                "1.0.1",
+                { LatestRelease(SemanticVersion(1, 0, 2), apkUrl, apkSize) },
+                false,
+                UpdateCheckStatus.COMPLETED,
+                listOf("download=skipped", "notifications_permitted=false", "announce=not_permitted"),
+            ),
+            Case(
+                "release check failed",
+                "1.0.1",
+                { throw CommunicationFailedException("down") },
+                true,
+                UpdateCheckStatus.RETRY,
+                listOf("decision=check_failed", "down"),
+            ),
+            Case(
+                "unreadable installed version",
+                "0.0.0-dev",
+                { LatestRelease(SemanticVersion(1, 0, 2), apkUrl, apkSize) },
+                true,
+                UpdateCheckStatus.FAILED,
+                listOf("decision=check_failed", "installed version is not x.y.z"),
+            ),
+        )
+        cases.forEach { case ->
+            val now = Instant.parse("2026-11-09T11:00:00Z")
+            val downloads = FakeApkDownloads()
+            val announcer = RecordingAnnouncer(permitted = case.permitted)
+            val diagnostics = RecordingDiagnostics()
+            val lastNotified = InMemoryLastUpdateNotificationRepository(LocalDate.of(2026, 11, 9))
+            val status = useCase(
+                FakeReleaseRepository(case.release),
+                downloads,
+                announcer,
+                diagnostics,
+                lastNotified = lastNotified,
+                clock = { now },
+            ).execute(case.installed)
+            assertEquals(case.name, case.expectedStatus, status)
+            assertEquals(case.name, emptyList<Pair<String, Long>>(), downloads.calls)
+            assertEquals(case.name, emptyList<Pair<SemanticVersion, File>>(), announcer.announced)
+            val detail = diagnostics.recorded.single().second
+            case.expectedDetailParts.forEach { part -> assertTrue("${case.name}: $detail", detail.contains(part)) }
+            assertEquals(case.name, LocalDate.of(2026, 11, 9), lastNotified.read())
+        }
+    }
+
+    @Test
+    fun theNotificationOfAnEarlierDayDoesNotBlockTheCheck() {
+        val earlierDays = listOf(LocalDate.of(2026, 11, 8), LocalDate.of(2026, 10, 9), LocalDate.of(2025, 11, 9))
+        earlierDays.forEach { earlier ->
+            val announcer = RecordingAnnouncer()
+            val lastNotified = InMemoryLastUpdateNotificationRepository(earlier)
+            val status = useCase(
+                newerRelease(),
+                announcer = announcer,
+                lastNotified = lastNotified,
+                clock = { Instant.parse("2026-11-09T11:00:00Z") },
+            ).execute("1.0.1")
+            assertEquals("$earlier", UpdateCheckStatus.COMPLETED, status)
+            assertEquals("$earlier", 1, announcer.announced.size)
+            assertEquals("$earlier", LocalDate.of(2026, 11, 9), lastNotified.read())
         }
     }
 }
