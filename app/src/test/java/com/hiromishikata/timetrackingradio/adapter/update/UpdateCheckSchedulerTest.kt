@@ -54,7 +54,7 @@ class UpdateCheckSchedulerTest {
 
     private fun enqueueExistingPeriodic(hours: Long) {
         val request = PeriodicWorkRequestBuilder<UpdateCheckWorker>(hours, TimeUnit.HOURS).build()
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(PERIODIC_WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(LEGACY_PERIODIC_WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
     }
 
     private data class DelayCase(val name: String, val storedTime: String?, val now: String, val expectedDelayMillis: Long)
@@ -89,7 +89,6 @@ class UpdateCheckSchedulerTest {
             UpdateCheckScheduler.schedule(context, Instant.parse(case.now))
             val info = activeCheck()
             assertEquals(case.name, WorkInfo.State.ENQUEUED, info.state)
-            assertEquals(case.name, dailyMillis, info.periodicityInfo!!.repeatIntervalMillis)
             assertEquals(case.name, case.expectedDelayMillis, info.initialDelayMillis)
             assertEquals(case.name, NetworkType.CONNECTED, info.constraints.requiredNetworkType)
             assertTrue(case.name, info.tags.contains(UpdateCheckWorker::class.java.name))
@@ -100,7 +99,6 @@ class UpdateCheckSchedulerTest {
     fun scheduleWithoutAnInstantStartsWithinTheNextTwentyFourHours() {
         UpdateCheckScheduler.schedule(context)
         val info = activeCheck()
-        assertEquals(dailyMillis, info.periodicityInfo!!.repeatIntervalMillis)
         assertTrue("initial delay ${info.initialDelayMillis}", info.initialDelayMillis in 1..dailyMillis)
     }
 
@@ -109,7 +107,8 @@ class UpdateCheckSchedulerTest {
         UpdateCheckScheduler.schedule(context, midnight)
         storeTime(3, 30)
         UpdateCheckScheduler.reschedule(context, midnight)
-        assertEquals(1, activeChecks("app-update-check").size)
+        assertEquals(1, activeChecks("app-update-check-daily").size)
+        assertEquals(0, activeChecks("app-update-check").size)
         assertEquals(0, WorkManager.getInstance(context).getWorkInfosForUniqueWork("app-update-check-once").get().size)
         assertEquals(0, WorkManager.getInstance(context).getWorkInfosForUniqueWork("app-update-check-foreground").get().size)
         val allUpdateCheckWork = WorkManager.getInstance(context).getWorkInfosByTag(UpdateCheckWorker::class.java.name).get()
@@ -134,33 +133,23 @@ class UpdateCheckSchedulerTest {
             val second = activeCheck()
             assertEquals(case.name, first.id, second.id)
             assertEquals(case.name, first.initialDelayMillis, second.initialDelayMillis)
-            assertEquals(case.name, dailyMillis, second.periodicityInfo!!.repeatIntervalMillis)
         }
     }
 
     @Test
-    fun aDailyCheckThatAlreadyExistsIsNotReplacedBySchedule() {
-        enqueueExistingPeriodic(24)
-        val existing = activeCheck()
-        UpdateCheckScheduler.schedule(context, midnight)
-        val after = activeCheck()
-        assertEquals(existing.id, after.id)
-        assertEquals(existing.initialDelayMillis, after.initialDelayMillis)
-    }
-
-    @Test
-    fun anExistingCheckWithAnyOtherIntervalIsReplacedByTheDailyCheckOnNextStart() {
-        listOf(1L, 6L, 12L, 23L, 25L, 48L).forEach { hours ->
+    fun theV1044TwentyFourHourPeriodicJobIsCancelledAndReplacedByTheDailyOneTimeChainOnNextStart() {
+        listOf(1L, 6L, 12L, 23L, 24L, 25L, 48L).forEach { hours ->
             freshWorkAndStoredState()
             enqueueExistingPeriodic(hours)
-            val old = activeCheck()
+            val old = activeChecks(LEGACY_PERIODIC_WORK_NAME).single()
             assertEquals("$hours h", TimeUnit.HOURS.toMillis(hours), old.periodicityInfo!!.repeatIntervalMillis)
             UpdateCheckScheduler.schedule(context, midnight)
             val replaced = activeCheck()
-            assertNotEquals("$hours h", old.id, replaced.id)
-            assertEquals("$hours h", dailyMillis, replaced.periodicityInfo!!.repeatIntervalMillis)
+            assertNull("$hours h: the new work is periodic", replaced.periodicityInfo)
             assertEquals("$hours h", Duration.ofHours(11).toMillis(), replaced.initialDelayMillis)
+            assertEquals("$hours h", NetworkType.CONNECTED, replaced.constraints.requiredNetworkType)
             assertEquals("$hours h", 1, activeChecks().size)
+            assertTrue("$hours h: the legacy job is still alive", activeChecks(LEGACY_PERIODIC_WORK_NAME).isEmpty())
             val oldNow = WorkManager.getInstance(context).getWorkInfoById(old.id).get()
             assertTrue("$hours h: the old job is still alive: ${oldNow?.state}", oldNow == null || oldNow.state.isFinished)
         }
@@ -171,22 +160,23 @@ class UpdateCheckSchedulerTest {
         enqueueExistingPeriodic(1)
         storeTime(6, 15)
         UpdateCheckScheduler.schedule(context, midnight)
+        val first = activeCheck()
         UpdateCheckScheduler.schedule(context, midnight.plusSeconds(10))
         val info = activeCheck()
-        assertEquals(dailyMillis, info.periodicityInfo!!.repeatIntervalMillis)
+        assertEquals(first.id, info.id)
         assertEquals(Duration.ofMinutes(6 * 60 + 15).toMillis(), info.initialDelayMillis)
+        assertTrue(activeChecks(LEGACY_PERIODIC_WORK_NAME).isEmpty())
     }
 
     @Test
     fun aFinishedDailyCheckIsNotMistakenForAnActiveOne() {
-        enqueueExistingPeriodic(24)
+        UpdateCheckScheduler.schedule(context, midnight)
         val cancelled = activeCheck()
         WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_WORK_NAME).result.get()
         assertTrue(activeChecks().isEmpty())
         UpdateCheckScheduler.schedule(context, midnight)
         val replacement = activeCheck()
         assertNotEquals(cancelled.id, replacement.id)
-        assertEquals(dailyMillis, replacement.periodicityInfo!!.repeatIntervalMillis)
     }
 
     @Test
@@ -197,7 +187,6 @@ class UpdateCheckSchedulerTest {
             UpdateCheckScheduler.reschedule(context, Instant.parse(case.now))
             val info = activeCheck()
             assertEquals(case.name, case.expectedDelayMillis, info.initialDelayMillis)
-            assertEquals(case.name, dailyMillis, info.periodicityInfo!!.repeatIntervalMillis)
             assertEquals(case.name, NetworkType.CONNECTED, info.constraints.requiredNetworkType)
         }
     }
@@ -222,7 +211,6 @@ class UpdateCheckSchedulerTest {
             val label = "${step.hour}:${step.minute} at ${step.now}"
             assertNotEquals(label, previous.id, current.id)
             assertEquals(label, step.expectedDelayMillis, current.initialDelayMillis)
-            assertEquals(label, dailyMillis, current.periodicityInfo!!.repeatIntervalMillis)
             assertEquals(label, 1, activeChecks().size)
             previous = current
         }
@@ -233,8 +221,8 @@ class UpdateCheckSchedulerTest {
         enqueueExistingPeriodic(1)
         storeTime(8, 0)
         UpdateCheckScheduler.reschedule(context, midnight)
+        assertTrue(activeChecks(LEGACY_PERIODIC_WORK_NAME).isEmpty())
         val info = activeCheck()
-        assertEquals(dailyMillis, info.periodicityInfo!!.repeatIntervalMillis)
         assertEquals(Duration.ofHours(8).toMillis(), info.initialDelayMillis)
         assertEquals(1, activeChecks().size)
     }
@@ -267,7 +255,8 @@ class UpdateCheckSchedulerTest {
     }
 
     private companion object {
-        const val PERIODIC_WORK_NAME = "app-update-check"
+        const val PERIODIC_WORK_NAME = "app-update-check-daily"
+        const val LEGACY_PERIODIC_WORK_NAME = "app-update-check"
         const val STORED_TIME_KEY = "update_check_time_utc"
         const val STORED_NOTIFICATION_DAY_KEY = "last_update_notification_on"
     }

@@ -24,6 +24,7 @@ import com.hiromishikata.timetrackingradio.domain.UpdateCheckTimeUtc
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -70,7 +71,7 @@ class SettingsUpdateCheckTimeTest {
     }
 
     private fun activeDailyChecks(): List<WorkInfo> =
-        WorkManager.getInstance(context).getWorkInfosForUniqueWork("app-update-check").get().filter { !it.state.isFinished }
+        WorkManager.getInstance(context).getWorkInfosForUniqueWork("app-update-check-daily").get().filter { !it.state.isFinished }
 
     private fun millisUntilNext(hour: Int, minute: Int, now: Instant): Long {
         val today = now.atZone(ZoneOffset.UTC).toLocalDate().atTime(hour, minute).toInstant(ZoneOffset.UTC)
@@ -146,7 +147,7 @@ class SettingsUpdateCheckTimeTest {
             assertEquals(label, UpdateCheckTimeUtc(case.hour, case.minute), KeyValueUpdateCheckTimeRepository(store).read())
             assertEquals(label, case.expectedText, buttonText(activity))
             val check = activeDailyChecks().single()
-            assertEquals(label, TimeUnit.HOURS.toMillis(24), check.periodicityInfo!!.repeatIntervalMillis)
+            assertNull(label, check.periodicityInfo)
             val lowest = millisUntilNext(case.hour, case.minute, after)
             val highest = millisUntilNext(case.hour, case.minute, before)
             assertTrue(
@@ -196,7 +197,7 @@ class SettingsUpdateCheckTimeTest {
             assertEquals(case.name, UpdateCheckTimeUtc(6, 20), KeyValueUpdateCheckTimeRepository(store).read())
             assertEquals(case.name, "Daily update check time (UTC): 06:20", buttonText(activity))
             val check = activeDailyChecks().single()
-            assertEquals(case.name, TimeUnit.HOURS.toMillis(24), check.periodicityInfo!!.repeatIntervalMillis)
+            assertNull(case.name, check.periodicityInfo)
         }
     }
 

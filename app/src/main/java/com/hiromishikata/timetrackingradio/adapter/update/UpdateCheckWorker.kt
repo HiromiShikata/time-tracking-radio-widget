@@ -19,13 +19,29 @@ import com.hiromishikata.timetrackingradio.domain.ReleaseRepository
 import com.hiromishikata.timetrackingradio.domain.endpointKeySecrets
 import com.hiromishikata.timetrackingradio.usecase.UpdateCheckStatus
 import com.hiromishikata.timetrackingradio.usecase.UpdateCheckUseCase
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
 
 class UpdateCheckWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+    override suspend fun doWork(): Result {
+        if (!inputData.getBoolean(KEY_DAILY_RUN, false)) return runCheck()
+        val outcome = try {
+            runCheck()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Log.e(TAG, "daily update check threw; the next daily run is scheduled", failure)
+            UpdateCheckScheduler.scheduleNextDaily(applicationContext, nowProvider())
+            throw failure
+        }
+        UpdateCheckScheduler.scheduleNextDaily(applicationContext, nowProvider())
+        return outcome
+    }
+
+    private suspend fun runCheck(): Result = withContext(Dispatchers.IO) {
         val installedName = applicationContext.packageManager
             .getPackageInfo(applicationContext.packageName, 0).versionName.orEmpty()
         val store = SharedPreferencesKeyValueStore(
@@ -36,7 +52,7 @@ class UpdateCheckWorker(context: Context, parameters: WorkerParameters) : Corout
             KeyValueDiagnosticLogRepository(store),
             endpointKeySecrets(endpointUrl),
             deviceStateExceptionSuffixes(applicationContext),
-        ) { Instant.now() }
+        ) { nowProvider() }
         val useCase = UpdateCheckUseCase(
             releaseRepositoryFactory(endpointUrl, recorder),
             downloaderFactory(applicationContext.cacheDir),
@@ -44,7 +60,7 @@ class UpdateCheckWorker(context: Context, parameters: WorkerParameters) : Corout
             recorder,
             UpdateCheckScheduler.lastCheckRepository(applicationContext),
             UpdateCheckScheduler.lastNotificationRepository(applicationContext),
-        ) { Instant.now() }
+        ) { nowProvider() }
         when (useCase.execute(installedName)) {
             UpdateCheckStatus.COMPLETED -> Result.success()
             UpdateCheckStatus.RETRY -> {
@@ -67,7 +83,10 @@ class UpdateCheckWorker(context: Context, parameters: WorkerParameters) : Corout
     companion object {
         private const val TAG = "UpdateCheckWorker"
         const val KEY_RETRY_ATTEMPT = "retryAttempt"
+        const val KEY_DAILY_RUN = "dailyRun"
         const val RELEASES_URL = "https://api.github.com/repos/HiromiShikata/time-tracking-radio-widget/releases?per_page=100"
+
+        var nowProvider: () -> Instant = { Instant.now() }
 
         var downloaderFactory: (File) -> ApkDownloadRepository = { ApkDownloader(it) }
 
