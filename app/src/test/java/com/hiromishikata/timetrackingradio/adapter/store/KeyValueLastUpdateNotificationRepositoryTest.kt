@@ -4,7 +4,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.LocalDate
+import com.hiromishikata.timetrackingradio.TestApplication
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = TestApplication::class)
 class KeyValueLastUpdateNotificationRepositoryTest {
     private val lastUpdateNotificationKey = "last_update_notification_on"
 

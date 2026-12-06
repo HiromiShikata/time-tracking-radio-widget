@@ -5,7 +5,13 @@ import org.junit.Assert.assertEquals
 import org.junit.After
 import org.junit.Test
 import java.util.Locale
+import com.hiromishikata.timetrackingradio.TestApplication
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = TestApplication::class)
 class KeyValueUpdateCheckTimeRepositoryTest {
     private val originalLocale: Locale = Locale.getDefault()
 
