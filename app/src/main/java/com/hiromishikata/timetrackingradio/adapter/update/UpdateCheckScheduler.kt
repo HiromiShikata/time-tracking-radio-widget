@@ -6,11 +6,9 @@ import androidx.work.workDataOf
 import com.hiromishikata.timetrackingradio.domain.DiagnosticEventType
 import com.hiromishikata.timetrackingradio.domain.RetryKind
 import com.hiromishikata.timetrackingradio.domain.retryScheduledDetail
-import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.hiromishikata.timetrackingradio.adapter.store.KeyValueLastUpdateCheckRepository
 import com.hiromishikata.timetrackingradio.adapter.store.SETTINGS_PREFERENCES_NAME
@@ -25,32 +23,38 @@ import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 object UpdateCheckScheduler {
-    private const val UNIQUE_WORK_NAME = "app-update-check"
+    const val DAILY_UNIQUE_WORK_NAME = "app-update-check-daily"
+    private const val LEGACY_PERIODIC_UNIQUE_WORK_NAME = "app-update-check"
     const val DOWNLOAD_RETRY_UNIQUE_WORK_NAME = "app-update-download-retry"
     const val CHECK_RETRY_UNIQUE_WORK_NAME = "app-update-check-retry"
     private const val RETRY_DELAY_MINUTES = 5L
-    private const val INTERVAL_HOURS = 24L
 
     fun schedule(context: Context, now: Instant = Instant.now()) {
-        if (hasDailyCheck(context)) return
-        reschedule(context, now)
+        cancelLegacyPeriodicCheck(context)
+        enqueueNextDaily(context, now, ExistingWorkPolicy.KEEP)
     }
 
     fun reschedule(context: Context, now: Instant = Instant.now()) {
-        val firstRun = updateCheckTimeRepository(context).read().nextOccurrenceAfter(now)
-        val request = PeriodicWorkRequestBuilder<UpdateCheckWorker>(INTERVAL_HOURS, TimeUnit.HOURS)
-            .setConstraints(connectedConstraints())
-            .setInitialDelay(Duration.between(now, firstRun))
-            .build()
-        WorkManager.getInstance(context)
-            .enqueueUniquePeriodicWork(UNIQUE_WORK_NAME, ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE, request)
+        cancelLegacyPeriodicCheck(context)
+        enqueueNextDaily(context, now, ExistingWorkPolicy.REPLACE)
     }
 
-    private fun hasDailyCheck(context: Context): Boolean {
-        val dailyIntervalMillis = TimeUnit.HOURS.toMillis(INTERVAL_HOURS)
-        return WorkManager.getInstance(context).getWorkInfosForUniqueWork(UNIQUE_WORK_NAME).get().any {
-            !it.state.isFinished && it.periodicityInfo?.repeatIntervalMillis == dailyIntervalMillis
-        }
+    fun scheduleNextDaily(context: Context, now: Instant) {
+        enqueueNextDaily(context, now, ExistingWorkPolicy.APPEND_OR_REPLACE)
+    }
+
+    private fun enqueueNextDaily(context: Context, now: Instant, policy: ExistingWorkPolicy) {
+        val nextRun = updateCheckTimeRepository(context).read().nextOccurrenceAfter(now)
+        val request = OneTimeWorkRequestBuilder<UpdateCheckWorker>()
+            .setInputData(workDataOf(UpdateCheckWorker.KEY_DAILY_RUN to true))
+            .setConstraints(connectedConstraints())
+            .setInitialDelay(Duration.between(now, nextRun))
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(DAILY_UNIQUE_WORK_NAME, policy, request)
+    }
+
+    private fun cancelLegacyPeriodicCheck(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork(LEGACY_PERIODIC_UNIQUE_WORK_NAME)
     }
 
     fun lastCheckRepository(context: Context): LastUpdateCheckRepository = KeyValueLastUpdateCheckRepository(settingsStore(context))

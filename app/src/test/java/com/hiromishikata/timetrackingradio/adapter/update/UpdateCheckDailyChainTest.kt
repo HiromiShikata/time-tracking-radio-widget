@@ -143,14 +143,15 @@ class UpdateCheckDailyChainTest {
     }
 
     @Test
-    fun theChainKeepsOneActiveRunAcrossManyDailyRuns() {
+    fun everyDailyRunSchedulesExactlyOneNextRun() {
         UpdateCheckWorker.releaseRepositoryFactory = { _, _ ->
             repositoryReturning(listOf(LatestRelease(com.hiromishikata.timetrackingradio.domain.SemanticVersion(0, 0, 0), null, null)))
         }
         listOf("2026-11-10T11:00:00Z", "2026-11-11T16:45:00Z", "2026-11-12T11:00:01Z").forEach { at ->
+            setUp()
             UpdateCheckWorker.nowProvider = { Instant.parse(at) }
             runDailyWorker()
-            val next = activeDailyRuns().last()
+            val next = activeDailyRuns().single()
             val expected = UpdateCheckTimeUtc(11, 0).nextOccurrenceAfter(Instant.parse(at))
             assertEquals(at, Duration.between(Instant.parse(at), expected).toMillis(), next.initialDelayMillis)
         }
