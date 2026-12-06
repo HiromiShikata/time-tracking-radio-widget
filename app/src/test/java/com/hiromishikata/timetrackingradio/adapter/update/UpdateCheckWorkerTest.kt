@@ -159,8 +159,11 @@ class UpdateCheckWorkerTest {
         val entries = KeyValueDiagnosticLogRepository(widgetPreferences(context)).readAll()
             .filter { it.type == DiagnosticEventType.UPDATE_CHECK }
         assertEquals(2, entries.size)
-        assertTrue(entries.first().detail, entries.first().detail.contains("notified=true"))
-        assertTrue(entries.last().detail, entries.last().detail.contains("notified=false"))
+        val firstRun = entries.last().detail
+        val secondRun = entries.first().detail
+        assertTrue(firstRun, firstRun.contains("notified=true"))
+        assertTrue(secondRun, secondRun.contains("notified=false"))
+        assertTrue(secondRun, secondRun.contains("already posted today"))
     }
 
     @Test
@@ -188,7 +191,10 @@ class UpdateCheckWorkerTest {
         assertEquals(2, downloads)
         val entries = KeyValueDiagnosticLogRepository(widgetPreferences(context)).readAll()
             .filter { it.type == DiagnosticEventType.UPDATE_CHECK }
-        assertTrue(entries.last().detail, entries.last().detail.contains("notified=true"))
+        val firstRun = entries.last().detail
+        val secondRun = entries.first().detail
+        assertTrue(firstRun, firstRun.contains("download=failed"))
+        assertTrue(secondRun, secondRun.contains("notified=true"))
     }
 }
 
