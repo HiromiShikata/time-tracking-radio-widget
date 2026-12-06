@@ -226,4 +226,32 @@ class SettingsUpdateCheckTimeTest {
         assertEquals(recorded.toString(), 1, recorded.size)
         assertTrue(recorded.single().detail, recorded.single().detail.contains("IllegalStateException"))
     }
+
+    @Test
+    fun choosingATimeUnderAnArabicDefaultLocaleStoresAsciiDigitsAndReschedulesToThatTime() {
+        val original = java.util.Locale.getDefault()
+        try {
+            listOf("ar-EG", "ar-SA").forEach { tag ->
+                java.util.Locale.setDefault(java.util.Locale.forLanguageTag(tag))
+                preferences.edit().clear().commit()
+                installWorkManagerForTests(context)
+                val activity = launch()
+                val before = Instant.now()
+                activity.chooseUpdateCheckTime(3, 0)
+                val after = Instant.now()
+                assertEquals(tag, "03:00", preferences.getString("update_check_time_utc", null))
+                assertEquals(tag, UpdateCheckTimeUtc(3, 0), KeyValueUpdateCheckTimeRepository(store).read())
+                assertEquals(tag, "Daily update check time (UTC): 03:00", buttonText(activity))
+                val check = activeDailyChecks().single()
+                val lowest = millisUntilNext(3, 0, after)
+                val highest = millisUntilNext(3, 0, before)
+                assertTrue(
+                    "$tag: initial delay ${check.initialDelayMillis} not within $lowest..$highest",
+                    check.initialDelayMillis in (lowest - 2_000L)..(highest + 2_000L),
+                )
+            }
+        } finally {
+            java.util.Locale.setDefault(original)
+        }
+    }
 }

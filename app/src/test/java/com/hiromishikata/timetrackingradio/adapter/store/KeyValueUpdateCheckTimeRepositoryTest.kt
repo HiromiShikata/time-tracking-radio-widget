@@ -2,9 +2,18 @@ package com.hiromishikata.timetrackingradio.adapter.store
 
 import com.hiromishikata.timetrackingradio.domain.UpdateCheckTimeUtc
 import org.junit.Assert.assertEquals
+import org.junit.After
 import org.junit.Test
+import java.util.Locale
 
 class KeyValueUpdateCheckTimeRepositoryTest {
+    private val originalLocale: Locale = Locale.getDefault()
+
+    @After
+    fun restoreLocale() {
+        Locale.setDefault(originalLocale)
+    }
+
     private val updateCheckTimeKey = "update_check_time_utc"
 
     @Test
@@ -72,5 +81,21 @@ class KeyValueUpdateCheckTimeRepositoryTest {
         val store = InMemoryKeyValueStore()
         store.write(updateCheckTimeKey, "06:30")
         assertEquals(UpdateCheckTimeUtc(6, 30), KeyValueUpdateCheckTimeRepository(store).read())
+    }
+
+    @Test
+    fun aWrittenTimeIsStoredWithAsciiDigitsAndReadBackWhateverTheDefaultLocale() {
+        val times = listOf(UpdateCheckTimeUtc(3, 0), UpdateCheckTimeUtc(0, 0), UpdateCheckTimeUtc(9, 5), UpdateCheckTimeUtc(23, 59))
+        listOf("ar-EG", "ar-SA", "fa-IR", "hi-IN-u-nu-deva").forEach { tag ->
+            Locale.setDefault(Locale.forLanguageTag(tag))
+            times.forEach { time ->
+                val store = InMemoryKeyValueStore()
+                val repository = KeyValueUpdateCheckTimeRepository(store)
+                repository.write(time)
+                val expectedText = "%02d:%02d".format(java.util.Locale.ROOT, time.hour, time.minute)
+                assertEquals("$tag stored text", expectedText, store.read(updateCheckTimeKey))
+                assertEquals("$tag round trip", time, repository.read())
+            }
+        }
     }
 }
