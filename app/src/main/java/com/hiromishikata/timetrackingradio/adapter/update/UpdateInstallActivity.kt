@@ -35,12 +35,13 @@ import java.io.File
 
 class UpdateInstallActivity : Activity() {
     private lateinit var scope: CoroutineScope
-    private var resumed = false
+    private var visible = false
+    private var pendingStatusIntent: Intent? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (intent.action == ACTION_INSTALL_STATUS) {
-            handleInstallStatus(intent)
+            pendingStatusIntent = intent
             return
         }
         startInstall()
@@ -51,14 +52,18 @@ class UpdateInstallActivity : Activity() {
         if (intent.action == ACTION_INSTALL_STATUS) handleInstallStatus(intent)
     }
 
-    override fun onResume() {
-        super.onResume()
-        resumed = true
+    override fun onStart() {
+        super.onStart()
+        visible = true
+        pendingStatusIntent?.let {
+            pendingStatusIntent = null
+            handleInstallStatus(it)
+        }
     }
 
-    override fun onPause() {
-        resumed = false
-        super.onPause()
+    override fun onStop() {
+        visible = false
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -146,7 +151,7 @@ class UpdateInstallActivity : Activity() {
             return
         }
         confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (resumed) {
+        if (visible) {
             try {
                 startActivity(confirmation)
                 recorder.record(DiagnosticEventType.UPDATE_INSTALL, "outcome=pending_user_action, delivery=activity")

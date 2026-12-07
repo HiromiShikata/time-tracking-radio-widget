@@ -198,6 +198,32 @@ class UpdateInstallActivityTest {
     }
 
     @Test
+    fun aPendingStatusDeliveredThroughTheRealPauseNewIntentResumeOrderStartsTheConfirmationDirectly() {
+        val controller = launchWithApk()
+        controller.pause()
+        controller.newIntent(statusIntent(PackageInstaller.STATUS_PENDING_USER_ACTION))
+        controller.resume()
+        val started = shadowOf(controller.get()).nextStartedActivity
+        assertNotNull(started)
+        assertTrue(started.filterEquals(confirmation))
+        assertTrue(shadowOf(manager).allNotifications.isEmpty())
+        assertRecorded("outcome=pending_user_action", "delivery=activity")
+    }
+
+    @Test
+    fun aPendingStatusThatCreatesTheActivityStartsTheConfirmationDirectlyOnceItIsVisible() {
+        val controller = Robolectric.buildActivity(
+            UpdateInstallActivity::class.java,
+            statusIntent(PackageInstaller.STATUS_PENDING_USER_ACTION),
+        ).setup()
+        val started = shadowOf(controller.get()).nextStartedActivity
+        assertNotNull(started)
+        assertTrue(started.filterEquals(confirmation))
+        assertTrue(shadowOf(manager).allNotifications.isEmpty())
+        assertRecorded("outcome=pending_user_action", "delivery=activity")
+    }
+
+    @Test
     fun aConfirmationWithNoActivityToHandleItIsRecordedAndDoesNotCrash() {
         setActivityChecking(true)
         val unresolvable = Intent("com.example.NO_SUCH_ACTIVITY")
