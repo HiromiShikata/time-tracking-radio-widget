@@ -12,3 +12,8 @@
 *.aab
 *.jks
 *.keystore
+.env
+.env.*
+!.env.example
+*.pem
+*.key
