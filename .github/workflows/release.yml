@@ -67,7 +67,6 @@ jobs:
     env:
       APP_VERSION_CODE: ${{ github.run_number }}
       APP_VERSION_NAME: 1.0.${{ github.run_number }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -95,6 +94,8 @@ jobs:
         if: always()
         run: rm -f "${RUNNER_TEMP}/release.jks"
       - name: Publish GitHub release with the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           tag="v${APP_VERSION_NAME}"
