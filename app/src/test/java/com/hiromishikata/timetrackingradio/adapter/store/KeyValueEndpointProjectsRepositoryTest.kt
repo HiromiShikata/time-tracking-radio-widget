@@ -36,6 +36,62 @@ class KeyValueEndpointProjectsRepositoryTest {
     }
 
     @Test
+    fun readsEndpointProjectsFromLegacyKeysWhenCurrentKeyIsAbsent() {
+        val store = InMemoryKeyValueStore()
+        store.write("endpoint_projects", "project-b\nproject-a")
+        store.write("endpoint_projects_url", "https://legacy.example.com")
+
+        assertEquals(
+            StoredEndpointProjects("https://legacy.example.com", listOf("project-b", "project-a")),
+            KeyValueEndpointProjectsRepository(store).read(),
+        )
+    }
+
+    @Test
+    fun currentKeyWinsOverLegacyKeys() {
+        val store = InMemoryKeyValueStore()
+        val current = StoredEndpointProjects("https://current.example.com", listOf("current-a", "current-b"))
+        store.write("endpoint_projects", "legacy-a\nlegacy-b")
+        store.write("endpoint_projects_url", "https://legacy.example.com")
+        val repository = KeyValueEndpointProjectsRepository(store)
+
+        repository.write(current)
+
+        assertEquals(current, repository.read())
+    }
+
+    @Test
+    fun readsNullWhenOnlyOneLegacyKeyIsPresent() {
+        listOf(
+            "endpoint_projects" to "project-a\nproject-b",
+            "endpoint_projects_url" to "https://legacy.example.com",
+        ).forEach { (key, value) ->
+            val store = InMemoryKeyValueStore()
+            store.write(key, value)
+
+            assertNull(KeyValueEndpointProjectsRepository(store).read())
+        }
+    }
+
+    @Test
+    fun writesNewDataToCurrentKeyAfterReadingLegacyData() {
+        val store = InMemoryKeyValueStore()
+        store.write("endpoint_projects", "legacy-a\nlegacy-b")
+        store.write("endpoint_projects_url", "https://legacy.example.com")
+        val repository = KeyValueEndpointProjectsRepository(store)
+        val current = StoredEndpointProjects("https://current.example.com", listOf("current-a", "current-b"))
+
+        repository.read()
+        repository.write(current)
+
+        assertEquals(current, repository.read())
+        assertEquals(
+            "https://current.example.com\ncurrent-a\ncurrent-b",
+            store.read("endpoint_projects_with_url"),
+        )
+    }
+
+    @Test
     fun persistsTheEndpointUrlAndTheNamesInOneStoreWrite() {
         val store = RecordingKeyValueStore()
         KeyValueEndpointProjectsRepository(store).write(
